@@ -1892,6 +1892,9 @@ body.viewing-g3d .g3d-viewer{opacity:1;pointer-events:auto}
 .g3d-linked{display:block;margin-top:10px;color:var(--green)}
 body.viewing-g3d .master-callout{z-index:58;bottom:calc(118px + var(--sab))}
 .g3d-linked.scrambled{color:#ff5a3c}
+body.viewing-g3d.timing-out .transform-stage,
+body.viewing-g3d.timing-out-blast .transform-stage{opacity:0 !important;pointer-events:none}
+body.viewing-g3d.transforming .g3d-controls{opacity:.35;pointer-events:none}
 .g3d-controls{
   position:absolute;left:50%;bottom:calc(58px + var(--sab));transform:translateX(-50%);
   display:flex;gap:10px;flex-wrap:nowrap;
@@ -3206,6 +3209,7 @@ function engageTransform(alien){
   clearTimeout(timeoutTimer);
   try{ sndTimeout.pause(); sndTimeout.currentTime = 0; }catch(e){}
   document.body.classList.remove('engaging', 'transforming', 'timing-out', 'timing-out-blast');
+  broadcastOmni('timeout', { state: 'end' });
   syncA11yState();
   void document.body.offsetWidth;
   document.body.classList.add('engaging');
@@ -3250,10 +3254,12 @@ function triggerTimeout(){
   if(audioEnabled){
     try{ sndTimeout.currentTime = 0; sndTimeout.play().catch(()=>{}); }catch(e){}
   }
+  broadcastOmni('timeout', { state: 'blink', ms: TIMEOUT_BLINK_MS });
   // Blink alarm through the audio, then a red blast, then return to the screen they engaged from.
   timeoutTimer = setTimeout(() => {
     document.body.classList.remove('timing-out');
     document.body.classList.add('timing-out-blast');
+    broadcastOmni('timeout', { state: 'blast', ms: TIMEOUT_BLAST_MS });
     timeoutTimer = setTimeout(dismissTransform, TIMEOUT_BLAST_MS);
   }, TIMEOUT_BLINK_MS);
 }
@@ -3262,6 +3268,7 @@ function dismissTransform(){
   if(!document.body.classList.contains('transforming')) return;
   clearTimeout(timeoutTimer);
   document.body.classList.remove('transforming', 'timing-out', 'timing-out-blast');
+  broadcastOmni('timeout', { state: 'end' });
   syncA11yState();
   stopVoice();
   fadeOut(sndFlash, 250);
@@ -3351,6 +3358,7 @@ function showOmnitrix(){
 function hideOmnitrix(){
   clearTimeout(timeoutTimer);
   document.body.classList.remove('viewing-omnitrix', 'engaging', 'transforming', 'timing-out', 'timing-out-blast');
+  broadcastOmni('timeout', { state: 'end' });
   syncA11yState();
   stopVoice();
   fadeOut(sndTimeout, 250);
@@ -3582,13 +3590,22 @@ if(window.location.hash === '#aliens'){
   }
   function showStatus(msg){ status.textContent = msg; status.hidden = !msg; }
 
+  // Power-up sound: the site's own activation clip, cut short to match the 3D power-up.
+  let powerSndTimer = 0;
+  function playPowerUp(){
+    if(typeof audioEnabled === 'undefined' || !audioEnabled) return;
+    clearTimeout(powerSndTimer);
+    try{ sndActivation.currentTime = 0; sndActivation.play().catch(()=>{}); }catch(e){}
+    powerSndTimer = setTimeout(() => fadeOut(sndActivation, 400), 1900);
+  }
   async function openViewer(){
     setOpen(true);
     closeBtn.focus();
+    playPowerUp();
     if(view){ view.replayIntro(); view.start(); return; }
     showStatus('POWERING UP…');
     try{
-      loading = loading || import('./assets/js/gauntlet3d.js?v=3');
+      loading = loading || import('./assets/js/gauntlet3d.js?v=4');
       const mod = await loading;
       if(!document.body.classList.contains('viewing-g3d')) return;
       view = mod.createViewer(canvasHost, { reducedMotion: reduced });
@@ -3605,6 +3622,8 @@ if(window.location.hash === '#aliens'){
   function closeViewer(){
     if(!document.body.classList.contains('viewing-g3d')) return;
     setOpen(false);
+    clearTimeout(powerSndTimer);
+    try{ fadeOut(sndActivation, 250); }catch(e){}
     if(view) view.pause();
     launch.focus();
   }
@@ -3622,6 +3641,11 @@ if(window.location.hash === '#aliens'){
   window.addEventListener('omni:alien', e => showLinked(e.detail && e.detail.name));
   window.addEventListener('omni:scramble', e => {
     if(e.detail && e.detail.state === 'start'){ linked.textContent = 'SIGNAL SCRAMBLED'; linked.classList.add('scrambled'); }
+  });
+  window.addEventListener('omni:timeout', e => {
+    const st = e.detail && e.detail.state;
+    if(st === 'blink' || st === 'blast'){ linked.textContent = 'POWER DRAINING'; linked.classList.add('scrambled'); }
+    else if(st === 'end' && window.__omniCurrent){ showLinked(window.__omniCurrent.name); }
   });
   // Capture phase so ESC / arrows don't also reach the Omnitrix page handlers underneath.
   // Arrows fall through to the Omnitrix page's own handler, which twists the dial.

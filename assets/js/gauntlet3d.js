@@ -176,6 +176,7 @@ export function buildGauntlet(M = makeMaterials()){
 
   // Segmented armour: four overlapping plates across the top and sides.
   const plateXs = [-0.95, -0.32, 0.32, 0.95];
+  const plates = [];
   plateXs.forEach((x, i) => {
     const r = rAt(x);
     // the core sits between the middle two plates, so those leave a gap on top
@@ -185,7 +186,8 @@ export function buildGauntlet(M = makeMaterials()){
       // shape angle θ maps to band angle a as θ = π/2 + a (see arcPlate's rotation)
       const p = new THREE.Mesh(arcPlate(r + 0.02, r + 0.13, Math.PI / 2 + a0, Math.PI / 2 + a1, 0.5), M.plate);
       p.position.x = x;
-      root.add(p);
+      p.userData.restX = x;
+      root.add(p); plates.push(p);
     }
   });
 
@@ -261,21 +263,28 @@ export function buildGauntlet(M = makeMaterials()){
   const crystalBase = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.28, 0.16, 6), M.core);
   crystalBase.position.y = 0.56;
   crystal.name = 'crystal'; crystalBase.name = 'crystal';
-  core.add(crystal, crystalBase);
+  const rig = new THREE.Group();          // rises out of the housing on power-up
+  rig.add(crystal, crystalBase);
+  core.add(rig);
   glowParts.push(crystal, crystalBase);
 
   // Three clamps lean in over the crystal, 120° apart.
+  const arms = [];
   for(let k = 0; k < 3; k++){
     const a = (k / 3) * Math.PI * 2 + Math.PI / 6;
     const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.46, 0.14), M.edge);
     const holder = new THREE.Group();
     holder.rotation.y = a;
-    clamp.position.set(0.6, 0.72, 0);
+    // hinge at the clamp's foot, so it can fold flat and swing up on power-up
+    const arm = new THREE.Group();
+    arm.position.set(0.72, 0.524, 0);
+    clamp.position.set(-0.12, 0.196, 0);
     clamp.rotation.z = 0.55;
-    holder.add(clamp);
+    arm.add(clamp);
     const tip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.06), M.glow);
-    tip.position.set(0.47, 0.93, 0);
-    holder.add(tip); glowParts.push(tip);
+    tip.position.set(-0.25, 0.406, 0);
+    arm.add(tip); glowParts.push(tip);
+    holder.add(arm); arms.push(arm);
     core.add(holder);
   }
 
@@ -293,7 +302,7 @@ export function buildGauntlet(M = makeMaterials()){
   coreLight.position.y = 0.9;
   core.add(coreLight);
 
-  root.userData = { core, coreLight, glowParts, crystalParts: [crystal, crystalBase] };
+  root.userData = { core, coreLight, glowParts, crystalParts: [crystal, crystalBase], plates, rig, arms };
   return root;
 }
 
@@ -453,7 +462,22 @@ export function createViewer(container, { reducedMotion = false } = {}){
   resize();
 
   const clock = new THREE.Clock();
-  let running = false, raf = 0, intro = reducedMotion ? 1 : 0;
+  let running = false, raf = 0;
+
+  // Power-up: plates slide apart from closed, the crystal rises, the clamps swing up, the glow climbs.
+  // `recharge` replays only the core part (after a timeout), leaving the plates where they are.
+  const POWER_S = 1.7;
+  let powerT = reducedMotion ? POWER_S : 0, powerPlates = true;
+  function powerUp(withPlates){ powerPlates = withPlates; powerT = reducedMotion ? POWER_S : 0; }
+
+  // Timeout: blink (drain + red pulse in step with the page's 0.7s alarm), blast, then dead until revert.
+  let toPhase = null, toT = 0, toMs = 0;
+  const onTimeout = e => {
+    const st = e.detail && e.detail.state;
+    if(st === 'blink' || st === 'blast'){ toPhase = st; toT = 0; toMs = (e.detail.ms || 1000) / 1000; }
+    else if(st === 'end' && toPhase){ toPhase = null; powerUp(false); }
+  };
+  window.addEventListener('omni:timeout', onTimeout);
   const glowMat = model.userData.glowParts?.[0]?.material;
   const coreMat = model.userData.crystalParts?.[0]?.material;
   const C_GREEN = new THREE.Color(GREEN), C_HOT = new THREE.Color(GREEN_HOT), C_RED = new THREE.Color(RED);
@@ -463,51 +487,89 @@ export function createViewer(container, { reducedMotion = false } = {}){
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.elapsedTime;
 
-    // Power-up on open: scale in and let the glow climb.
-    if(intro < 1){ intro = Math.min(1, intro + dt / 1.1); }
-    const ease = 1 - Math.pow(1 - intro, 3);
-    stage.scale.setScalar(0.82 + 0.18 * ease);
+    const clamp01 = v => Math.min(1, Math.max(0, v));
+    const outCubic = v => 1 - Math.pow(1 - v, 3);
+    const outBack = v => { const c = 1.6; return 1 + (c + 1) * Math.pow(v - 1, 3) + c * Math.pow(v - 1, 2); };
+
+    // Power-up on open (and recharge after a timeout).
+    if(powerT < POWER_S) powerT = Math.min(POWER_S, powerT + dt);
+    const pt = powerT;
+    const ud = model.userData;
+    if(powerPlates){
+      stage.scale.setScalar(0.88 + 0.12 * outCubic(clamp01(pt / 0.9)));
+      const k = outBack(clamp01((pt - 0.05) / 0.55));
+      ud.plates?.forEach(p => { p.position.x = p.userData.restX * (0.45 + 0.55 * k); });
+    }
+    if(ud.rig){
+      const k = outBack(clamp01((pt - 0.35) / 0.6));
+      ud.rig.position.y = -0.5 * (1 - k);
+      ud.rig.scale.setScalar(0.6 + 0.4 * clamp01(k));
+    }
+    ud.arms?.forEach(arm => { arm.rotation.z = -1.3 * (1 - outCubic(clamp01((pt - 0.7) / 0.5))); });
+    const ease = outCubic(clamp01((pt - 0.3) / 0.9));        // glow level during power-up
 
     surge = Math.max(0, surge - dt * 1.6);
     const breathe = reducedMotion ? 0 : Math.sin(t * 2.2) * 0.2;
-    if(glowMat) glowMat.emissiveIntensity = (1.5 + breathe * 0.5 + surge * 1.2) * ease;
-    if(coreMat) coreMat.emissiveIntensity = (2.4 + breathe + surge * 2.5) * ease;
+    let glowI = (1.5 + breathe * 0.5 + surge * 1.2) * ease;
+    let coreI = (2.4 + breathe + surge * 2.5) * ease;
     const light = model.userData.coreLight;
-    if(light) light.intensity = (1.2 + breathe + surge * 3) * ease;
+    let lightI = (1.2 + breathe + surge * 3) * ease;
     if(!reducedMotion){
       model.position.y = Math.sin(t * 1.3) * 0.05;
       pad.children[0].material.opacity = 0.3 + Math.sin(t * 2.2) * 0.06 + surge * 0.2;
     }
 
+    // Timeout: the core drains and pulses red with the alarm, then one red blast, then dark.
+    let red = 0, holoFade = 1, shake = 0;
+    if(toPhase){
+      toT += dt;
+      red = 1;
+      if(toPhase === 'blink'){
+        const level = 1 - 0.85 * clamp01(toT / toMs);                     // drain
+        const pulse = reducedMotion ? 0.6 : 0.5 - 0.5 * Math.cos(2 * Math.PI * toT / 0.7);
+        coreI = 2.4 * level * (0.2 + 0.9 * pulse);
+        glowI = 1.5 * level * (0.15 + 0.85 * pulse);
+        lightI = 1.6 * level * (0.2 + pulse);
+        holoFade = level * (reducedMotion ? 0.6 : (Math.random() < 0.15 ? 0.2 : 0.4 + 0.6 * pulse));
+      }else if(toPhase === 'blast'){
+        const u = clamp01(toT / toMs);
+        const peak = u < 0.22 ? 0.4 + 0.6 * (u / 0.22) : 1 - (u - 0.22) / 0.78;   // matches the page's blast
+        coreI = 5 * peak; glowI = 2.4 * peak; lightI = 5 * peak;
+        holoFade = 0;
+        shake = reducedMotion ? 0 : peak * 0.5;
+      }
+    }
+
     // Master Control glitch: core and light go red, the device shakes and the strips stutter.
     const goal = scrambling ? 1 : 0;
     scrambleMix = reducedMotion ? goal : scrambleMix + (goal - scrambleMix) * Math.min(1, dt * (scrambling ? 10 : 3));
-    const m = scrambleMix;
-    if(coreMat) coreMat.emissive.copy(C_HOT).lerp(C_RED, m);
-    if(glowMat){
-      glowMat.emissive.copy(C_GREEN).lerp(C_RED, m * 0.45);
-      if(m > 0.05 && !reducedMotion && Math.random() < 0.3) glowMat.emissiveIntensity *= 0.15;
-    }
-    if(light) light.color.copy(C_GREEN).lerp(C_RED, m);
-    if(m > 0.01 && !reducedMotion){
-      model.position.x = (Math.random() - 0.5) * 0.06 * m;
-      model.position.z = (Math.random() - 0.5) * 0.06 * m;
-      model.rotation.z = 0.12 + (Math.random() - 0.5) * 0.06 * m;
+    const m = Math.max(scrambleMix, red);
+    shake = Math.max(shake, reducedMotion ? 0 : scrambleMix);
+    if(scrambleMix > 0.05 && !reducedMotion && Math.random() < 0.3) glowI *= 0.15;
+    if(glowMat){ glowMat.emissiveIntensity = glowI; glowMat.emissive.copy(C_GREEN).lerp(C_RED, red ? 0.9 : m * 0.45); }
+    if(coreMat){ coreMat.emissiveIntensity = coreI; coreMat.emissive.copy(C_HOT).lerp(C_RED, m); }
+    if(light){ light.intensity = lightI; light.color.copy(C_GREEN).lerp(C_RED, m); }
+    if(shake > 0.01){
+      model.position.x = (Math.random() - 0.5) * 0.06 * shake;
+      model.position.z = (Math.random() - 0.5) * 0.06 * shake;
+      model.rotation.z = 0.12 + (Math.random() - 0.5) * 0.06 * shake;
     }else{
       model.position.x = model.position.z = 0;
       model.rotation.z = 0.12;
     }
 
     // Hologram: faces the camera around its vertical axis, rides the bob, glitches on change.
+    // It switches on once the crystal is up, and fades out as the watch times out.
     if(holo.group.visible){
       holoShown = Math.min(1, holoShown + dt * 2.5);
       holoPulse = Math.max(0, holoPulse - dt * 3);
       holo.group.position.y = tip.y + 0.3 + model.position.y;
       holo.plane.lookAt(camera.position.x, holo.group.position.y + HOLO_H / 2, camera.position.z);
       const u = holo.uniforms;
+      const on = clamp01((pt - 1.0) / 0.45);
       u.uTime.value = reducedMotion ? 0 : t;
-      u.uGlitch.value = reducedMotion ? 0 : Math.max(holoPulse, m);
-      u.uOpacity.value = holoShown * ease * (reducedMotion ? 1 : 0.9 + Math.sin(t * 3.1) * 0.1);
+      u.uGlitch.value = reducedMotion ? 0 : Math.max(holoPulse, m, 1 - on);
+      u.uOpacity.value = holoShown * on * holoFade * (reducedMotion ? 1 : 0.9 + Math.sin(t * 3.1) * 0.1);
       u.uColor.value.copy(C_GREEN).lerp(C_RED, m);
       holo.beamMat.color.copy(u.uColor.value);
       holo.beamMat.opacity = 0.05 * u.uOpacity.value;
@@ -536,12 +598,13 @@ export function createViewer(container, { reducedMotion = false } = {}){
   return {
     start,
     pause(){ wantRunning = false; stop(); },
-    replayIntro(){ if(!reducedMotion) intro = 0; },
+    replayIntro(){ powerUp(true); },
     dispose(){
       wantRunning = false; stop(); ro.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('omni:alien', onAlien);
       window.removeEventListener('omni:scramble', onScramble);
+      window.removeEventListener('omni:timeout', onTimeout);
       controls.dispose(); composer.dispose(); pmrem.dispose(); renderer.dispose();
       renderer.domElement.remove();
     },
