@@ -1860,7 +1860,7 @@ body.boot *,body.boot *::before,body.boot *::after{transition:none !important;an
 .g3d-launch:hover{border-color:var(--green);box-shadow:0 0 14px var(--green-mist);color:var(--green-hot)}
 .g3d-launch:focus-visible{outline:2px solid var(--green-hot);outline-offset:4px}
 .g3d-viewer{
-  position:fixed;inset:0;z-index:55;background:radial-gradient(ellipse at 50% 55%, #0b120b 0%, var(--void) 70%);
+  position:fixed;inset:0;z-index:55;background:var(--void);
   opacity:0;pointer-events:none;transition:opacity .35s;
 }
 body.viewing-g3d .g3d-viewer{opacity:1;pointer-events:auto}
@@ -3554,7 +3554,7 @@ if(window.location.hash === '#aliens'){
     if(view){ view.replayIntro(); view.start(); return; }
     showStatus('POWERING UP…');
     try{
-      loading = loading || import('./assets/js/gauntlet3d.js?v=1');
+      loading = loading || import('./assets/js/gauntlet3d.js?v=2');
       const mod = await loading;
       if(!document.body.classList.contains('viewing-g3d')) return;
       view = mod.createViewer(canvasHost, { reducedMotion: reduced });

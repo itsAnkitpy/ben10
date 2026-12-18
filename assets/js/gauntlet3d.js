@@ -19,12 +19,12 @@ const GREEN_HOT = 0xa6ff5a;
 /* ───────── Materials ───────── */
 function makeMaterials(){
   return {
-    gunmetal: new THREE.MeshStandardMaterial({ color: 0x2b302b, metalness: 0.9, roughness: 0.34 }),
-    plate:    new THREE.MeshStandardMaterial({ color: 0x4a524a, metalness: 0.85, roughness: 0.28 }),
-    dark:     new THREE.MeshStandardMaterial({ color: 0x101310, metalness: 0.6, roughness: 0.6, side: THREE.DoubleSide }),
-    edge:     new THREE.MeshStandardMaterial({ color: 0x6a716a, metalness: 1.0, roughness: 0.22 }),
-    glow:     new THREE.MeshStandardMaterial({ color: GREEN, emissive: GREEN, emissiveIntensity: 2.4, roughness: 0.4 }),
-    core:     new THREE.MeshStandardMaterial({ color: GREEN_HOT, emissive: GREEN, emissiveIntensity: 3.2, roughness: 0.15, metalness: 0.1, flatShading: true }),
+    gunmetal: new THREE.MeshStandardMaterial({ color: 0x1b1f1c, metalness: 0.75, roughness: 0.42 }),
+    plate:    new THREE.MeshStandardMaterial({ color: 0x2c312d, metalness: 0.7, roughness: 0.38 }),
+    dark:     new THREE.MeshStandardMaterial({ color: 0x0a0c0a, metalness: 0.4, roughness: 0.7, side: THREE.DoubleSide }),
+    edge:     new THREE.MeshStandardMaterial({ color: 0x585e59, metalness: 0.9, roughness: 0.3 }),
+    glow:     new THREE.MeshStandardMaterial({ color: 0x0a0c0a, emissive: GREEN, emissiveIntensity: 1.5, roughness: 0.4 }),
+    core:     new THREE.MeshStandardMaterial({ color: 0x0a0c0a, emissive: GREEN_HOT, emissiveIntensity: 2.4, roughness: 0.15, metalness: 0.1, flatShading: true }),
   };
 }
 
@@ -210,7 +210,7 @@ export function buildGauntlet(M = makeMaterials()){
   }
 
   // A light inside the crystal tints the nearby metal.
-  const coreLight = new THREE.PointLight(GREEN, 6, 4, 2);
+  const coreLight = new THREE.PointLight(GREEN, 1.2, 2.2, 2);
   coreLight.position.y = 0.9;
   core.add(coreLight);
 
@@ -233,7 +233,7 @@ export function createViewer(container, { reducedMotion = false } = {}){
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 0.9;
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -242,24 +242,24 @@ export function createViewer(container, { reducedMotion = false } = {}){
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.55;
+  scene.environmentIntensity = 0.22;
 
   const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 50);
   camera.position.set(4.6, 2.6, 5.4);
 
   // Key, rim and a low green fill.
-  const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(4, 6, 5); scene.add(key);
-  const rimL = new THREE.DirectionalLight(0xbfffa0, 1.1); rimL.position.set(-5, 2, -4); scene.add(rimL);
-  scene.add(new THREE.HemisphereLight(0x3a4a3a, 0x050605, 0.6));
+  const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(4, 6, 5); scene.add(key);
+  const rimL = new THREE.DirectionalLight(0xd8f0d0, 1.2); rimL.position.set(-5, 2, -4); scene.add(rimL);
+  scene.add(new THREE.HemisphereLight(0x3a403c, 0x050605, 0.35));
 
   // Holo pad under the device.
   const pad = new THREE.Group();
   const padRing = new THREE.Mesh(new THREE.RingGeometry(1.9, 1.96, 96),
-    new THREE.MeshBasicMaterial({ color: GREEN, transparent: true, opacity: 0.55 }));
+    new THREE.MeshBasicMaterial({ color: GREEN, transparent: true, opacity: 0.35 }));
   const padRing2 = new THREE.Mesh(new THREE.RingGeometry(2.25, 2.27, 96),
-    new THREE.MeshBasicMaterial({ color: GREEN, transparent: true, opacity: 0.25 }));
+    new THREE.MeshBasicMaterial({ color: GREEN, transparent: true, opacity: 0.15 }));
   const padDisc = new THREE.Mesh(new THREE.CircleGeometry(1.9, 96),
-    new THREE.MeshBasicMaterial({ color: GREEN, transparent: true, opacity: 0.05 }));
+    new THREE.MeshBasicMaterial({ color: GREEN, transparent: true, opacity: 0.03 }));
   for(const m of [padRing, padRing2, padDisc]){ m.rotation.x = -Math.PI / 2; pad.add(m); }
   pad.position.y = -1.75;
   scene.add(pad);
@@ -302,7 +302,9 @@ export function createViewer(container, { reducedMotion = false } = {}){
 
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.85, 0.55, 0.82);
+  // The scene renders in linear HDR, so a threshold above 1 keeps lit metal out of the bloom:
+  // only the emissive core, vents and edge strips glow.
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.38, 0.3, 1.05);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
 
@@ -350,14 +352,14 @@ export function createViewer(container, { reducedMotion = false } = {}){
     stage.scale.setScalar(0.82 + 0.18 * ease);
 
     surge = Math.max(0, surge - dt * 1.6);
-    const breathe = reducedMotion ? 0 : Math.sin(t * 2.2) * 0.35;
-    if(glowMat) glowMat.emissiveIntensity = (2.4 + breathe * 0.6 + surge * 3) * ease;
-    if(coreMat) coreMat.emissiveIntensity = (3.2 + breathe + surge * 5) * ease;
+    const breathe = reducedMotion ? 0 : Math.sin(t * 2.2) * 0.2;
+    if(glowMat) glowMat.emissiveIntensity = (1.5 + breathe * 0.5 + surge * 1.2) * ease;
+    if(coreMat) coreMat.emissiveIntensity = (2.4 + breathe + surge * 2.5) * ease;
     const light = model.userData.coreLight;
-    if(light) light.intensity = (6 + breathe * 2 + surge * 14) * ease;
+    if(light) light.intensity = (1.2 + breathe + surge * 3) * ease;
     if(!reducedMotion){
       model.position.y = Math.sin(t * 1.3) * 0.05;
-      pad.children[0].material.opacity = 0.45 + Math.sin(t * 2.2) * 0.12 + surge * 0.4;
+      pad.children[0].material.opacity = 0.3 + Math.sin(t * 2.2) * 0.06 + surge * 0.2;
     }
 
     controls.update();
