@@ -1849,7 +1849,58 @@ body.boot *,body.boot *::before,body.boot *::after{transition:none !important;an
   *{animation-duration:.01ms !important;transition-duration:.01ms !important}
   .intro-gate,.intro-crawl{display:none !important}
 }
+
+/* ═════════ 3D gauntlet prototype viewer (branch: claude/3d-gauntlet-trial) ═════════ */
+.omnitrix-watch-area{gap:18px}
+.g3d-launch{
+  background:rgba(10,13,10,.7);border:1px solid var(--green-deep);color:var(--green);
+  font-family:var(--hud);font-weight:700;font-size:10px;letter-spacing:.32em;
+  padding:10px 16px;min-height:44px;cursor:pointer;backdrop-filter:blur(8px);transition:all .2s;
+}
+.g3d-launch:hover{border-color:var(--green);box-shadow:0 0 14px var(--green-mist);color:var(--green-hot)}
+.g3d-launch:focus-visible{outline:2px solid var(--green-hot);outline-offset:4px}
+.g3d-viewer{
+  position:fixed;inset:0;z-index:55;background:radial-gradient(ellipse at 50% 55%, #0b120b 0%, var(--void) 70%);
+  opacity:0;pointer-events:none;transition:opacity .35s;
+}
+body.viewing-g3d .g3d-viewer{opacity:1;pointer-events:auto}
+.g3d-canvas{position:absolute;inset:0}
+.g3d-canvas canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+.g3d-canvas canvas:active{cursor:grabbing}
+.g3d-hud{
+  position:absolute;left:calc(24px + var(--sal));top:calc(24px + var(--sat));pointer-events:none;
+  font-family:var(--hud);color:var(--bone);letter-spacing:.3em;font-size:10px;line-height:1.9;
+}
+.g3d-hud b{display:block;color:var(--green);font-family:var(--display);font-weight:400;font-size:clamp(18px,3vw,28px);letter-spacing:.08em}
+.g3d-hint{
+  position:absolute;left:50%;bottom:calc(28px + var(--sab));transform:translateX(-50%);
+  font-family:var(--hud);font-size:10px;letter-spacing:.3em;color:rgba(232,255,216,.6);pointer-events:none;white-space:nowrap;
+}
+.g3d-close{
+  position:absolute;top:calc(24px + var(--sat));right:calc(24px + var(--sar));
+  background:rgba(10,13,10,.7);border:1px solid var(--metal-3, #3a403a);color:var(--bone);
+  font-family:var(--hud);font-weight:600;font-size:11px;letter-spacing:.32em;
+  padding:10px 16px;min-height:44px;cursor:pointer;
+}
+.g3d-close:hover{border-color:var(--green);color:var(--green)}
+.g3d-close:focus-visible{outline:2px solid var(--green-hot);outline-offset:4px}
+.g3d-status{
+  position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;
+  font-family:var(--hud);font-size:11px;letter-spacing:.3em;color:var(--green);pointer-events:none;
+}
+.g3d-status[hidden]{display:none}
+@media (max-width:520px){
+  .g3d-launch{font-size:9px;letter-spacing:.22em;padding:9px 12px}
+  .g3d-hint{font-size:8px;letter-spacing:.18em}
+  .g3d-hud{top:calc(80px + var(--sat))}
+}
 </style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
 </head>
 <body class="intro-boot">
 
@@ -2027,6 +2078,7 @@ body.boot *,body.boot *::before,body.boot *::after{transition:none !important;an
           </div>
         </div>
       </div>
+      <button class="g3d-launch" id="g3dLaunch" type="button" aria-haspopup="dialog">◆ VIEW IN 3D</button>
     </div>
     <div class="omnitrix-panel" id="omnitrixPanel">
       <div class="op-name" id="opName"></div>
@@ -2074,6 +2126,15 @@ body.boot *,body.boot *::before,body.boot *::after{transition:none !important;an
 <div class="crawl-replay" id="crawlReplay" aria-hidden="true" inert>
   <button id="crawlReplayBtn" type="button">▸ REPLAY INTRO</button>
 </div>
+
+<!-- 3D gauntlet prototype viewer -->
+<section class="g3d-viewer" id="g3dViewer" role="dialog" aria-modal="true" aria-label="3D gauntlet prototype" aria-hidden="true" inert>
+  <div class="g3d-canvas" id="g3dCanvas"></div>
+  <div class="g3d-hud" aria-hidden="true">PROTOTYPE · GALVANIC FORGE<b>GAUNTLET MK-1</b>DRAG · PINCH · TAP THE CORE</div>
+  <div class="g3d-status" id="g3dStatus" role="status" hidden></div>
+  <div class="g3d-hint" aria-hidden="true">DRAG TO ROTATE · ESC TO CLOSE</div>
+  <button class="g3d-close" id="g3dClose" type="button">CLOSE ✕</button>
+</section>
 
 <div class="scanlines"></div>
 <div class="vignette"></div>
@@ -3466,6 +3527,64 @@ if(window.location.hash === '#aliens'){
     document.body.classList.remove('boot');
   }));
 }
+</script>
+
+<script>
+// 3D gauntlet prototype: three.js loads only when someone opens the viewer.
+(() => {
+  const launch = document.getElementById('g3dLaunch');
+  const viewer = document.getElementById('g3dViewer');
+  const closeBtn = document.getElementById('g3dClose');
+  const canvasHost = document.getElementById('g3dCanvas');
+  const status = document.getElementById('g3dStatus');
+  if(!launch || !viewer) return;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let view = null, loading = null;
+
+  function setOpen(open){
+    document.body.classList.toggle('viewing-g3d', open);
+    viewer.setAttribute('aria-hidden', String(!open));
+    viewer.toggleAttribute('inert', !open);
+  }
+  function showStatus(msg){ status.textContent = msg; status.hidden = !msg; }
+
+  async function openViewer(){
+    setOpen(true);
+    closeBtn.focus();
+    if(view){ view.replayIntro(); view.start(); return; }
+    showStatus('POWERING UP…');
+    try{
+      loading = loading || import('./assets/js/gauntlet3d.js?v=1');
+      const mod = await loading;
+      if(!document.body.classList.contains('viewing-g3d')) return;
+      view = mod.createViewer(canvasHost, { reducedMotion: reduced });
+      showStatus('');
+      view.start();
+    }catch(err){
+      console.warn('[g3d] viewer unavailable', err);
+      loading = null;
+      showStatus(String(err && err.message) === 'webgl-unavailable'
+        ? '3D NEEDS WEBGL, WHICH IS OFF IN THIS BROWSER. THE 2D WATCH STILL WORKS.'
+        : 'THE 3D VIEW COULD NOT LOAD. CHECK YOUR CONNECTION. THE 2D WATCH STILL WORKS.');
+    }
+  }
+  function closeViewer(){
+    if(!document.body.classList.contains('viewing-g3d')) return;
+    setOpen(false);
+    if(view) view.pause();
+    launch.focus();
+  }
+
+  launch.addEventListener('click', openViewer);
+  closeBtn.addEventListener('click', closeViewer);
+  // Capture phase so ESC / arrows don't also reach the Omnitrix page handlers underneath.
+  window.addEventListener('keydown', e => {
+    if(!document.body.classList.contains('viewing-g3d')) return;
+    if(e.key === 'Escape'){ e.preventDefault(); e.stopImmediatePropagation(); closeViewer(); }
+    else if(e.key === 'ArrowLeft' || e.key === 'ArrowRight'){ e.stopImmediatePropagation(); }
+    else if(e.key === 'Tab'){ e.preventDefault(); closeBtn.focus(); }
+  }, true);
+})();
 </script>
 </body>
 </html>
