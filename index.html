@@ -1889,7 +1889,24 @@ body.viewing-g3d .g3d-viewer{opacity:1;pointer-events:auto}
   font-family:var(--hud);font-size:11px;letter-spacing:.3em;color:var(--green);pointer-events:none;
 }
 .g3d-status[hidden]{display:none}
+.g3d-linked{display:block;margin-top:10px;color:var(--green)}
+body.viewing-g3d .master-callout{z-index:58;bottom:calc(118px + var(--sab))}
+.g3d-linked.scrambled{color:#ff5a3c}
+.g3d-controls{
+  position:absolute;left:50%;bottom:calc(58px + var(--sab));transform:translateX(-50%);
+  display:flex;gap:10px;flex-wrap:nowrap;
+}
+.g3d-controls button{
+  background:rgba(10,13,10,.7);border:1px solid var(--metal-3, #3a403a);color:var(--bone);
+  font-family:var(--hud);font-weight:600;font-size:11px;letter-spacing:.28em;
+  padding:10px 14px;min-height:44px;cursor:pointer;white-space:nowrap;backdrop-filter:blur(8px);
+}
+.g3d-controls button:hover{border-color:var(--green);color:var(--green)}
+.g3d-controls .g3d-master{border-color:var(--amber);color:var(--amber)}
+.g3d-controls button:focus-visible{outline:2px solid var(--green-hot);outline-offset:4px}
 @media (max-width:520px){
+  .g3d-controls{gap:6px;bottom:calc(44px + var(--sab))}
+  .g3d-controls button{font-size:8px;letter-spacing:.14em;padding:8px 9px}
   .g3d-launch{font-size:9px;letter-spacing:.22em;padding:9px 12px}
   .g3d-hint{font-size:8px;letter-spacing:.18em}
   .g3d-hud{top:calc(80px + var(--sat))}
@@ -2130,9 +2147,14 @@ body.viewing-g3d .g3d-viewer{opacity:1;pointer-events:auto}
 <!-- 3D gauntlet prototype viewer -->
 <section class="g3d-viewer" id="g3dViewer" role="dialog" aria-modal="true" aria-label="3D gauntlet prototype" aria-hidden="true" inert>
   <div class="g3d-canvas" id="g3dCanvas"></div>
-  <div class="g3d-hud" aria-hidden="true">PROTOTYPE · GALVANIC FORGE<b>GAUNTLET MK-1</b>DRAG · PINCH · TAP THE CORE</div>
+  <div class="g3d-hud" aria-hidden="true">PROTOTYPE · GALVANIC FORGE<b>GAUNTLET MK-1</b>DRAG · PINCH · TAP THE CORE<span class="g3d-linked" id="g3dLinked"></span></div>
   <div class="g3d-status" id="g3dStatus" role="status" hidden></div>
-  <div class="g3d-hint" aria-hidden="true">DRAG TO ROTATE · ESC TO CLOSE</div>
+  <div class="g3d-controls">
+    <button type="button" data-g3d-click="omniPrev" aria-label="Previous alien">◀ TWIST</button>
+    <button type="button" data-g3d-click="omniNext" aria-label="Next alien">TWIST ▶</button>
+    <button type="button" data-g3d-click="masterControl" class="g3d-master">MASTER CONTROL</button>
+  </div>
+  <div class="g3d-hint" aria-hidden="true">DRAG TO ROTATE · ← → TO TWIST · ESC TO CLOSE</div>
   <button class="g3d-close" id="g3dClose" type="button">CLOSE ✕</button>
 </section>
 
@@ -3244,7 +3266,9 @@ function dismissTransform(){
   stopVoice();
   fadeOut(sndFlash, 250);
   fadeOut(sndTimeout, 250);
-  const engageReturn = document.body.classList.contains('viewing-omnitrix')
+  const engageReturn = document.body.classList.contains('viewing-g3d')
+    ? document.getElementById('g3dClose')
+    : document.body.classList.contains('viewing-omnitrix')
     ? document.getElementById('omniEngage')
     : document.getElementById('engageBtn');
   focusVisibleElement(engageReturn);
@@ -3333,10 +3357,17 @@ function hideOmnitrix(){
   focusVisibleElement(document.querySelector('.nav a[href="#omnitrix"]') || document.querySelector('.nav a'));
 }
 
+// Tell listeners (the 3D gauntlet viewer) what the dial is showing.
+function broadcastOmni(type, detail){
+  if(type === 'alien' && !detail.flicker) window.__omniCurrent = detail;
+  window.dispatchEvent(new CustomEvent('omni:' + type, { detail }));
+}
+
 // Paint the active alien's silhouette + index onto the big watch.
 function renderOmnitrixAlien(){
   const a = currentRoster[currentOmniIndex];
   if(!a) return;
+  broadcastOmni('alien', { name: a.name, img: a.img });
   const sil = document.getElementById('omniSilhouette');
   sil.src = a.img;
   sil.alt = a.name;
@@ -3396,11 +3427,13 @@ function runMasterScramble(requested, deployed, lucky, pool){
   w.classList.add('scrambling');
   if(audioEnabled){ try{ sndDial.currentTime = 0; sndDial.play().catch(()=>{}); }catch(e){} }
   showMasterCallout(requested, deployed.alien, lucky);
+  broadcastOmni('scramble', { state: 'start' });
 
   // Flicker the silhouette through random aliens during the spin.
   let flicks = 0;
   const flick = setInterval(() => {
     sil.src = pool[Math.floor(Math.random() * pool.length)].alien.img;
+    broadcastOmni('alien', { img: sil.src, flicker: true });
     if(++flicks >= 6) clearInterval(flick);
   }, 200);
 
@@ -3411,6 +3444,7 @@ function runMasterScramble(requested, deployed, lucky, pool){
     if(deployed.era !== currentEra) selectEra(deployed.era);
     currentOmniIndex = deployed.index;
     renderOmnitrixAlien();
+    broadcastOmni('scramble', { state: 'end', lucky });
     omniTurning = false;
     engageTransform(deployed.alien);
   }, 1800);
@@ -3554,7 +3588,7 @@ if(window.location.hash === '#aliens'){
     if(view){ view.replayIntro(); view.start(); return; }
     showStatus('POWERING UP…');
     try{
-      loading = loading || import('./assets/js/gauntlet3d.js?v=2');
+      loading = loading || import('./assets/js/gauntlet3d.js?v=3');
       const mod = await loading;
       if(!document.body.classList.contains('viewing-g3d')) return;
       view = mod.createViewer(canvasHost, { reducedMotion: reduced });
@@ -3577,12 +3611,31 @@ if(window.location.hash === '#aliens'){
 
   launch.addEventListener('click', openViewer);
   closeBtn.addEventListener('click', closeViewer);
+  // Viewer buttons drive the real Omnitrix controls underneath, so the dial logic stays in one place.
+  viewer.querySelectorAll('[data-g3d-click]').forEach(btn => btn.addEventListener('click', () => {
+    const target = document.getElementById(btn.dataset.g3dClick);
+    if(target) target.click();
+  }));
+  const linked = document.getElementById('g3dLinked');
+  const showLinked = name => { if(name){ linked.textContent = 'LINKED · ' + name; linked.classList.remove('scrambled'); } };
+  if(window.__omniCurrent) showLinked(window.__omniCurrent.name);
+  window.addEventListener('omni:alien', e => showLinked(e.detail && e.detail.name));
+  window.addEventListener('omni:scramble', e => {
+    if(e.detail && e.detail.state === 'start'){ linked.textContent = 'SIGNAL SCRAMBLED'; linked.classList.add('scrambled'); }
+  });
   // Capture phase so ESC / arrows don't also reach the Omnitrix page handlers underneath.
+  // Arrows fall through to the Omnitrix page's own handler, which twists the dial.
+  // During the transform cinematic everything falls through, so ESC reverts it as usual.
   window.addEventListener('keydown', e => {
     if(!document.body.classList.contains('viewing-g3d')) return;
+    if(document.body.classList.contains('transforming')) return;
     if(e.key === 'Escape'){ e.preventDefault(); e.stopImmediatePropagation(); closeViewer(); }
-    else if(e.key === 'ArrowLeft' || e.key === 'ArrowRight'){ e.stopImmediatePropagation(); }
-    else if(e.key === 'Tab'){ e.preventDefault(); closeBtn.focus(); }
+    else if(e.key === 'Tab'){
+      const items = [...viewer.querySelectorAll('button')];
+      const i = items.indexOf(document.activeElement);
+      e.preventDefault();
+      items[(i + (e.shiftKey ? -1 : 1) + items.length) % items.length].focus();
+    }
   }, true);
 })();
 </script>

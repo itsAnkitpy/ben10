@@ -15,6 +15,85 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 const GREEN = 0x4fdb1f;
 const GREEN_HOT = 0xa6ff5a;
+const RED = 0xff2a1a;
+
+/* ───────── Hologram of the dial's current alien ───────── */
+// The site's alien cards are a green diamond with a black silhouette on black. We turn each
+// one into an alpha mask once: the silhouette becomes solid, the diamond panel a faint glass.
+const holoCache = new Map();
+function silhouetteTexture(url){
+  if(holoCache.has(url)) return holoCache.get(url);
+  const p = new Promise((resolve, reject) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      const H = 256, W = Math.max(1, Math.round(img.naturalWidth / img.naturalHeight * H));
+      const c = document.createElement('canvas'); c.width = W; c.height = H;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, W, H);
+      const d = ctx.getImageData(0, 0, W, H), px = d.data;
+      for(let y = 0; y < H; y++){
+        let L = -1, R = -1;
+        for(let x = 0; x < W; x++) if(px[(y * W + x) * 4 + 1] > 90){ if(L < 0) L = x; R = x; }
+        for(let x = 0; x < W; x++){
+          const i = (y * W + x) * 4, g = px[i + 1];
+          let a = 0;
+          if(L >= 0 && x >= L && x <= R) a = g > 90 ? 0.08 : 1 - 0.92 * (g / 90);
+          px[i] = px[i + 1] = px[i + 2] = 255;
+          px[i + 3] = Math.round(a * 255);
+        }
+      }
+      ctx.putImageData(d, 0, 0);
+      const tex = new THREE.CanvasTexture(c);
+      tex.userData.aspect = W / H;
+      resolve(tex);
+    };
+    img.onerror = reject;
+    img.src = url;
+  });
+  holoCache.set(url, p);
+  p.catch(() => holoCache.delete(url));
+  return p;
+}
+
+function makeHologram(){
+  const group = new THREE.Group();
+  const uniforms = {
+    map: { value: null }, uTime: { value: 0 }, uGlitch: { value: 0 },
+    uOpacity: { value: 0 }, uColor: { value: new THREE.Color(GREEN) },
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `
+      uniform sampler2D map; uniform float uTime, uGlitch, uOpacity; uniform vec3 uColor; varying vec2 vUv;
+      float h(float n){ return fract(sin(n) * 43758.5453); }
+      void main(){
+        vec2 uv = vUv;
+        float band = floor(uv.y * 24.0) + floor(uTime * 18.0);
+        uv.x += (h(band) - 0.5) * 0.14 * uGlitch * step(0.5, h(band + 7.0));
+        if(uv.x < 0.0 || uv.x > 1.0) discard;
+        float a = texture2D(map, uv).a;
+        float scan = 0.8 + 0.2 * sin(vUv.y * 160.0 - uTime * 4.0);
+        float flick = 1.0 - uGlitch * 0.6 * h(floor(uTime * 30.0));
+        float base = smoothstep(0.0, 0.1, vUv.y);
+        gl_FragColor = vec4(uColor * a * scan * flick * base * uOpacity * 0.95, 1.0);
+      }`,
+  });
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0), mat);
+  plane.renderOrder = 2;
+  group.add(plane);
+
+  // Faint beam from the crystal up to the image.
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: GREEN, transparent: true, opacity: 0.05, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+  });
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.1, 0.3, 32, 1, true).translate(0, -0.15, 0), beamMat);
+  group.add(beam);
+
+  group.visible = false;
+  return { group, plane, beam, uniforms, beamMat };
+}
 
 /* ───────── Materials ───────── */
 function makeMaterials(){
@@ -245,7 +324,7 @@ export function createViewer(container, { reducedMotion = false } = {}){
   scene.environmentIntensity = 0.22;
 
   const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 50);
-  camera.position.set(4.6, 2.6, 5.4);
+  camera.position.set(5.6, 3.4, 6.8);
 
   // Key, rim and a low green fill.
   const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(4, 6, 5); scene.add(key);
@@ -270,6 +349,43 @@ export function createViewer(container, { reducedMotion = false } = {}){
   model.rotation.set(0, 0, 0.12);    // slight tilt toward the elbow, like it's worn
   stage.add(model);
 
+  // Hologram sits just above the crystal's tip.
+  const holo = makeHologram();
+  stage.add(holo.group);
+  stage.updateMatrixWorld(true);
+  const tip = new THREE.Vector3();
+  const crystalTip = model.userData.crystalParts?.[0];
+  if(crystalTip){ crystalTip.getWorldPosition(tip); tip.y += 0.21; } else tip.set(0, 2.1, 0);
+  const HOLO_H = 1.15;
+  holo.group.position.set(tip.x, tip.y + 0.3, tip.z);
+
+  let holoTarget = null, holoPulse = 0, holoShown = 0, holoToken = 0;
+  function setAlien(url){
+    if(!url || url === holoTarget) return;
+    holoTarget = url;
+    holoPulse = 1;
+    const token = ++holoToken;
+    silhouetteTexture(url).then(tex => {
+      if(token !== holoToken) return;
+      holo.uniforms.map.value = tex;
+      holo.plane.scale.set(HOLO_H * Math.min(tex.userData.aspect, 1.4), HOLO_H, 1);
+      holo.group.visible = true;
+    }).catch(err => console.warn('[gauntlet3d] hologram image failed', err));
+  }
+  if(window.__omniCurrent) setAlien(window.__omniCurrent.img);
+
+  // Master Control: the page tells us when its scramble starts and ends.
+  let surge = 0;
+  let scrambling = false, scrambleMix = 0;
+  const onAlien = e => setAlien(e.detail && e.detail.img);
+  const onScramble = e => {
+    const st = e.detail && e.detail.state;
+    if(st === 'start') scrambling = true;
+    if(st === 'end'){ scrambling = false; surge = 1; }
+  };
+  window.addEventListener('omni:alien', onAlien);
+  window.addEventListener('omni:scramble', onScramble);
+
   if(MODEL_URL){
     import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => {
       new GLTFLoader().load(MODEL_URL, gltf => {
@@ -292,10 +408,10 @@ export function createViewer(container, { reducedMotion = false } = {}){
   controls.dampingFactor = 0.08;
   controls.enablePan = false;
   controls.minDistance = 4.2;
-  controls.maxDistance = 10;
+  controls.maxDistance = 13;
   controls.minPolarAngle = 0.25;
   controls.maxPolarAngle = Math.PI * 0.62;
-  controls.target.set(0, 0.15, 0);
+  controls.target.set(0, 0.85, 0);
   controls.autoRotate = !reducedMotion;
   controls.autoRotateSpeed = 1.1;
   controls.update();
@@ -311,7 +427,7 @@ export function createViewer(container, { reducedMotion = false } = {}){
   // Tap the crystal for a power surge.
   const ray = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
-  let down = null, surge = 0;
+  let down = null;
   renderer.domElement.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; });
   renderer.domElement.addEventListener('pointerup', e => {
     if(!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6){ down = null; return; }
@@ -340,6 +456,7 @@ export function createViewer(container, { reducedMotion = false } = {}){
   let running = false, raf = 0, intro = reducedMotion ? 1 : 0;
   const glowMat = model.userData.glowParts?.[0]?.material;
   const coreMat = model.userData.crystalParts?.[0]?.material;
+  const C_GREEN = new THREE.Color(GREEN), C_HOT = new THREE.Color(GREEN_HOT), C_RED = new THREE.Color(RED);
 
   function frame(){
     raf = requestAnimationFrame(frame);
@@ -360,6 +477,40 @@ export function createViewer(container, { reducedMotion = false } = {}){
     if(!reducedMotion){
       model.position.y = Math.sin(t * 1.3) * 0.05;
       pad.children[0].material.opacity = 0.3 + Math.sin(t * 2.2) * 0.06 + surge * 0.2;
+    }
+
+    // Master Control glitch: core and light go red, the device shakes and the strips stutter.
+    const goal = scrambling ? 1 : 0;
+    scrambleMix = reducedMotion ? goal : scrambleMix + (goal - scrambleMix) * Math.min(1, dt * (scrambling ? 10 : 3));
+    const m = scrambleMix;
+    if(coreMat) coreMat.emissive.copy(C_HOT).lerp(C_RED, m);
+    if(glowMat){
+      glowMat.emissive.copy(C_GREEN).lerp(C_RED, m * 0.45);
+      if(m > 0.05 && !reducedMotion && Math.random() < 0.3) glowMat.emissiveIntensity *= 0.15;
+    }
+    if(light) light.color.copy(C_GREEN).lerp(C_RED, m);
+    if(m > 0.01 && !reducedMotion){
+      model.position.x = (Math.random() - 0.5) * 0.06 * m;
+      model.position.z = (Math.random() - 0.5) * 0.06 * m;
+      model.rotation.z = 0.12 + (Math.random() - 0.5) * 0.06 * m;
+    }else{
+      model.position.x = model.position.z = 0;
+      model.rotation.z = 0.12;
+    }
+
+    // Hologram: faces the camera around its vertical axis, rides the bob, glitches on change.
+    if(holo.group.visible){
+      holoShown = Math.min(1, holoShown + dt * 2.5);
+      holoPulse = Math.max(0, holoPulse - dt * 3);
+      holo.group.position.y = tip.y + 0.3 + model.position.y;
+      holo.plane.lookAt(camera.position.x, holo.group.position.y + HOLO_H / 2, camera.position.z);
+      const u = holo.uniforms;
+      u.uTime.value = reducedMotion ? 0 : t;
+      u.uGlitch.value = reducedMotion ? 0 : Math.max(holoPulse, m);
+      u.uOpacity.value = holoShown * ease * (reducedMotion ? 1 : 0.9 + Math.sin(t * 3.1) * 0.1);
+      u.uColor.value.copy(C_GREEN).lerp(C_RED, m);
+      holo.beamMat.color.copy(u.uColor.value);
+      holo.beamMat.opacity = 0.05 * u.uOpacity.value;
     }
 
     controls.update();
@@ -389,6 +540,8 @@ export function createViewer(container, { reducedMotion = false } = {}){
     dispose(){
       wantRunning = false; stop(); ro.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('omni:alien', onAlien);
+      window.removeEventListener('omni:scramble', onScramble);
       controls.dispose(); composer.dispose(); pmrem.dispose(); renderer.dispose();
       renderer.domElement.remove();
     },
