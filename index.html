@@ -1895,6 +1895,51 @@ body.viewing-g3d .master-callout{z-index:58;bottom:calc(118px + var(--sab))}
 body.viewing-g3d.timing-out .transform-stage,
 body.viewing-g3d.timing-out-blast .transform-stage{opacity:0 !important;pointer-events:none}
 body.viewing-g3d.transforming .g3d-controls{opacity:.35;pointer-events:none}
+/* HUD readout: beside the gauntlet on wide screens, stacked below it on portrait screens */
+.g3d-dex{
+  position:absolute;right:calc(28px + var(--sar));top:50%;transform:translateY(-50%);
+  width:clamp(220px,22vw,280px);pointer-events:none;
+  background:rgba(8,11,8,.72);border:1px solid rgba(79,219,31,.35);border-left:3px solid var(--green);
+  backdrop-filter:blur(8px);padding:16px 18px 14px;
+  clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,14px 100%,0 calc(100% - 14px));
+  font-family:var(--hud);color:var(--bone);transition:opacity .25s,border-color .25s;
+}
+.g3d-dex-tag{font-size:9px;letter-spacing:.32em;color:rgba(232,255,216,.55)}
+.g3d-dex-name{font-family:var(--display);font-size:clamp(20px,2.4vw,28px);letter-spacing:.06em;color:var(--green);margin:6px 0 10px;line-height:1.05}
+.g3d-dex-rows{margin:0;display:grid;gap:6px}
+.g3d-dex-rows div{display:flex;justify-content:space-between;gap:12px;font-size:10px;letter-spacing:.18em}
+.g3d-dex-rows dt{color:rgba(232,255,216,.5)}
+.g3d-dex-rows dd{margin:0;text-align:right;color:var(--bone)}
+.g3d-dex-powers{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.g3d-dex-powers span{font-size:9px;letter-spacing:.2em;padding:5px 8px;border:1px solid rgba(79,219,31,.45);color:var(--green-hot);text-transform:uppercase}
+.g3d-dex.scan .g3d-dex-name,.g3d-dex.scan .g3d-dex-tag{color:#ff5a3c}
+.g3d-dex.scan{border-left-color:#ff5a3c;border-color:rgba(255,90,60,.4)}
+.g3d-dex.scan .g3d-dex-name{animation:g3dDexScan .18s steps(2) infinite}
+.g3d-dex.drain{border-left-color:#ff5a3c;border-color:rgba(255,90,60,.4);opacity:.55}
+.g3d-dex.drain .g3d-dex-tag{color:#ff5a3c}
+@keyframes g3dDexScan{50%{opacity:.35;transform:translateX(2px)}}
+@media (prefers-reduced-motion: reduce){ .g3d-dex.scan .g3d-dex-name{animation:none} }
+@media (orientation:portrait), (max-width:639px){
+  .g3d-dex{
+    right:auto;left:50%;top:auto;bottom:calc(118px + var(--sab));transform:translateX(-50%);
+    width:min(360px,calc(100vw - 32px));padding:10px 14px 10px;
+  }
+  .g3d-dex-tag{display:none}
+  .g3d-dex-name{font-size:20px;margin:0 0 6px}
+  .g3d-dex-rows{grid-template-columns:1fr 1fr;gap:4px 14px}
+  .g3d-dex-rows div{flex-direction:column;gap:1px;font-size:9px;letter-spacing:.14em}
+  .g3d-dex-rows dd{text-align:left}
+  .g3d-dex-powers{margin-top:8px}
+  .g3d-dex-powers span{font-size:8px;padding:4px 7px}
+  /* the Master Control callout shows in the same spot, so the readout steps aside for it */
+  body.viewing-g3d:has(#masterCallout.show) .g3d-dex{opacity:0}
+}
+@media (max-width:520px){ .g3d-dex{bottom:calc(98px + var(--sab))} }
+@media (orientation:landscape) and (max-height:460px){
+  .g3d-dex{padding:10px 14px;width:200px}
+  .g3d-dex-name{font-size:18px;margin:4px 0 6px}
+  .g3d-dex-powers{display:none}
+}
 .g3d-controls{
   position:absolute;left:50%;bottom:calc(58px + var(--sab));transform:translateX(-50%);
   display:flex;gap:10px;flex-wrap:nowrap;
@@ -2151,6 +2196,15 @@ body.viewing-g3d.transforming .g3d-controls{opacity:.35;pointer-events:none}
 <section class="g3d-viewer" id="g3dViewer" role="dialog" aria-modal="true" aria-label="3D gauntlet prototype" aria-hidden="true" inert>
   <div class="g3d-canvas" id="g3dCanvas"></div>
   <div class="g3d-hud" aria-hidden="true">PROTOTYPE · GALVANIC FORGE<b>GAUNTLET MK-1</b>DRAG · PINCH · TAP THE CORE<span class="g3d-linked" id="g3dLinked"></span></div>
+  <div class="g3d-dex" id="g3dDex" aria-live="polite" aria-atomic="true">
+    <div class="g3d-dex-tag" id="g3dDexTag">DNA LOCKED</div>
+    <div class="g3d-dex-name" id="g3dDexName">STANDBY</div>
+    <dl class="g3d-dex-rows">
+      <div><dt>SPECIES</dt><dd id="g3dDexSpecies">·</dd></div>
+      <div><dt>HOMEWORLD</dt><dd id="g3dDexPlanet">·</dd></div>
+    </dl>
+    <div class="g3d-dex-powers" id="g3dDexPowers"></div>
+  </div>
   <div class="g3d-status" id="g3dStatus" role="status" hidden></div>
   <div class="g3d-controls">
     <button type="button" data-g3d-click="omniPrev" aria-label="Previous alien">◀ TWIST</button>
@@ -3375,7 +3429,7 @@ function broadcastOmni(type, detail){
 function renderOmnitrixAlien(){
   const a = currentRoster[currentOmniIndex];
   if(!a) return;
-  broadcastOmni('alien', { name: a.name, img: a.img });
+  broadcastOmni('alien', { name: a.name, img: a.img, species: a.species, planet: a.planet, powers: a.powers });
   const sil = document.getElementById('omniSilhouette');
   sil.src = a.img;
   sil.alt = a.name;
@@ -3605,7 +3659,7 @@ if(window.location.hash === '#aliens'){
     if(view){ view.replayIntro(); view.start(); return; }
     showStatus('POWERING UP…');
     try{
-      loading = loading || import('./assets/js/gauntlet3d.js?v=4');
+      loading = loading || import('./assets/js/gauntlet3d.js?v=5');
       const mod = await loading;
       if(!document.body.classList.contains('viewing-g3d')) return;
       view = mod.createViewer(canvasHost, { reducedMotion: reduced });
@@ -3646,6 +3700,38 @@ if(window.location.hash === '#aliens'){
     const st = e.detail && e.detail.state;
     if(st === 'blink' || st === 'blast'){ linked.textContent = 'POWER DRAINING'; linked.classList.add('scrambled'); }
     else if(st === 'end' && window.__omniCurrent){ showLinked(window.__omniCurrent.name); }
+  });
+
+  // HUD readout: name, species, homeworld and powers of the alien the dial is on.
+  const dex = document.getElementById('g3dDex');
+  const dexEl = id => document.getElementById(id);
+  const dexTag = dexEl('g3dDexTag'), dexName = dexEl('g3dDexName'), dexSpecies = dexEl('g3dDexSpecies'),
+        dexPlanet = dexEl('g3dDexPlanet'), dexPowers = dexEl('g3dDexPowers');
+  function showDex(a){
+    if(!a || !a.name) return;
+    dex.classList.remove('scan', 'drain');
+    dexTag.textContent = 'DNA LOCKED';
+    dexName.textContent = a.name;
+    dexSpecies.textContent = a.species || 'UNKNOWN';
+    dexPlanet.textContent = a.planet || 'UNKNOWN';
+    dexPowers.replaceChildren(...String(a.powers || '').split('/').map(p => p.trim()).filter(Boolean).map(p => {
+      const chip = document.createElement('span'); chip.textContent = p; return chip;
+    }));
+  }
+  showDex(window.__omniCurrent);
+  window.addEventListener('omni:alien', e => { if(e.detail && !e.detail.flicker) showDex(e.detail); });
+  window.addEventListener('omni:scramble', e => {
+    if(!e.detail) return;
+    if(e.detail.state === 'start'){
+      dex.classList.remove('drain'); dex.classList.add('scan');
+      dexTag.textContent = 'MASTER CONTROL'; dexName.textContent = 'SCANNING';
+      dexSpecies.textContent = dexPlanet.textContent = '· · ·'; dexPowers.replaceChildren();
+    }else if(e.detail.state === 'end'){ showDex(window.__omniCurrent); }
+  });
+  window.addEventListener('omni:timeout', e => {
+    const st = e.detail && e.detail.state;
+    if(st === 'blink' || st === 'blast'){ dex.classList.add('drain'); dexTag.textContent = 'DNA LOCK FADING'; }
+    else if(st === 'end'){ showDex(window.__omniCurrent); }
   });
   // Capture phase so ESC / arrows don't also reach the Omnitrix page handlers underneath.
   // Arrows fall through to the Omnitrix page's own handler, which twists the dial.

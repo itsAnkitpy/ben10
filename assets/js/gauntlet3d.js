@@ -455,6 +455,10 @@ export function createViewer(container, { reducedMotion = false } = {}){
     camera.aspect = w / h;
     // keep the whole device in frame on tall phone screens
     camera.fov = w / h < 0.8 ? 48 : 35;
+    // make room for the HUD readout: on wide screens it sits on the right, so the gauntlet moves left;
+    // on portrait screens it sits below, so the gauntlet moves up. Matches the CSS breakpoints.
+    if(w >= 640 && w >= h) camera.setViewOffset(w, h, Math.round(Math.min(170, w * 0.12)), 0, w, h);
+    else camera.setViewOffset(w, h, 0, Math.round(h * 0.08), w, h);
     camera.updateProjectionMatrix();
   }
   const ro = new ResizeObserver(resize);
