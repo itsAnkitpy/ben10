@@ -14,6 +14,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 const GREEN = 0x4fdb1f;
+// Hologram tint per series era; Master Control's malfunction red overrides all of them.
+const ERA_TINT = { 'ben10': 0x8cff3a, 'alien-force': 0x2ee86a, 'ultimate-alien': 0xffbf3a, 'omniverse': 0x34f0d0 };
 const GREEN_HOT = 0xa6ff5a;
 const RED = 0xff2a1a;
 
@@ -63,33 +65,56 @@ function silhouetteTexture(url){
   return p;
 }
 
-function makeHologram(){
+// Volumetric hologram: a stack of copies of the alien's silhouette, spaced in depth with falling
+// brightness. Seen at an angle the layers separate and it reads as a solid shape made of light.
+function makeHologram(layers = 10){
   const group = new THREE.Group();
   const uniforms = {
     map: { value: null }, uTime: { value: 0 }, uGlitch: { value: 0 },
     uOpacity: { value: 0 }, uColor: { value: new THREE.Color(GREEN) },
   };
-  const mat = new THREE.ShaderMaterial({
-    uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
-    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `
-      uniform sampler2D map; uniform float uTime, uGlitch, uOpacity; uniform vec3 uColor; varying vec2 vUv;
-      float h(float n){ return fract(sin(n) * 43758.5453); }
-      void main(){
-        vec2 uv = vUv;
-        float band = floor(uv.y * 24.0) + floor(uTime * 18.0);
-        uv.x += (h(band) - 0.5) * 0.14 * uGlitch * step(0.5, h(band + 7.0));
-        if(uv.x < 0.0 || uv.x > 1.0) discard;
-        float a = texture2D(map, uv).a;
-        float scan = 0.8 + 0.2 * sin(vUv.y * 160.0 - uTime * 4.0);
-        float flick = 1.0 - uGlitch * 0.6 * h(floor(uTime * 30.0));
-        float base = smoothstep(0.0, 0.1, vUv.y);
-        gl_FragColor = vec4(uColor * a * scan * flick * base * uOpacity * 0.95, 1.0);
-      }`,
-  });
-  const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0), mat);
-  plane.renderOrder = 2;
-  group.add(plane);
+  const vertexShader = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+  const fragmentShader = `
+    uniform sampler2D map; uniform float uTime, uGlitch, uOpacity, uLayer, uWeight; uniform vec3 uColor; varying vec2 vUv;
+    float h(float n){ return fract(sin(n) * 43758.5453); }
+    void main(){
+      vec2 uv = vUv;
+      float band = floor(uv.y * 24.0) + floor(uTime * 18.0) + uLayer * 3.0;
+      uv.x += (h(band) - 0.5) * 0.14 * uGlitch * step(0.5, h(band + 7.0));
+      if(uv.x < 0.0 || uv.x > 1.0) discard;
+      float a = texture2D(map, uv).a;
+      float scan = 0.78 + 0.22 * sin(vUv.y * 160.0 - uTime * 4.0 + uLayer);
+      float sweep = 0.55 * smoothstep(0.05, 0.0, abs(vUv.y - fract(uTime * 0.35 - uLayer * 0.012)));
+      float flick = 1.0 - uGlitch * 0.6 * h(floor(uTime * 30.0) + uLayer);
+      float base = smoothstep(0.0, 0.1, vUv.y);
+      gl_FragColor = vec4(uColor * a * (scan + sweep) * flick * base * uOpacity * uWeight, 1.0);
+    }`;
+
+  // Brightness per layer: the front copy carries the detail, the rest fade back. Normalised so the
+  // stack seen head-on is about as bright as a single image, which keeps the bloom in check.
+  const n = Math.max(1, layers), FRONT = 0.62, BACK_TOTAL = n > 1 ? 0.62 : 0;
+  const raw = [...Array(n)].map((_, k) => k === 0 ? 0 : Math.pow(1 - k / n, 1.6));
+  const rawSum = raw.reduce((x, y) => x + y, 0) || 1;
+  const SPACING = 0.042;
+
+  const stack = new THREE.Group();          // scaled to the image; layers sit along its local z
+  const geo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+  for(let k = 0; k < n; k++){
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { ...uniforms, uLayer: { value: k }, uWeight: { value: k === 0 ? FRONT : BACK_TOTAL * raw[k] / rawSum } },
+      vertexShader, fragmentShader,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    });
+    const plane = new THREE.Mesh(geo, mat);
+    plane.position.z = -k * SPACING;
+    plane.scale.setScalar(1 + k * 0.012);    // back layers a touch larger, like light spreading
+    plane.renderOrder = 2;
+    stack.add(plane);
+  }
+  stack.position.z = (n - 1) * SPACING / 2; // centre the stack over the core
+  const pivot = new THREE.Group();          // turns to face the camera
+  pivot.add(stack);
+  group.add(pivot);
 
   // Faint beam from the crystal up to the image.
   const beamMat = new THREE.MeshBasicMaterial({
@@ -99,7 +124,7 @@ function makeHologram(){
   group.add(beam);
 
   group.visible = false;
-  return { group, plane, beam, uniforms, beamMat };
+  return { group, pivot, stack, beam, uniforms, beamMat };
 }
 
 /* ───────── Materials ───────── */
@@ -321,7 +346,7 @@ function webglAvailable(){
   }catch{ return false; }
 }
 
-export function createViewer(container, { reducedMotion = false, preload = [] } = {}){
+export function createViewer(container, { reducedMotion = false, preload = [], holoLayers } = {}){
   if(!webglAvailable()) throw new Error('webgl-unavailable');
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -366,7 +391,9 @@ export function createViewer(container, { reducedMotion = false, preload = [] } 
   stage.add(model);
 
   // Hologram sits just above the crystal's tip.
-  const holo = makeHologram();
+  // Fewer layers on phones and low-core machines: each layer is one more transparent pass.
+  const lowEnd = (window.matchMedia && matchMedia('(pointer: coarse)').matches) || (navigator.hardwareConcurrency || 8) <= 4;
+  const holo = makeHologram(holoLayers || (lowEnd ? 6 : 10));
   stage.add(holo.group);
   stage.updateMatrixWorld(true);
   const tip = new THREE.Vector3();
@@ -381,7 +408,7 @@ export function createViewer(container, { reducedMotion = false, preload = [] } 
   let holoTarget = null, holoPulse = 0, holoShown = 0;
   function applyHolo(tex){
     holo.uniforms.map.value = tex;
-    holo.plane.scale.set(HOLO_H * Math.min(tex.userData.aspect, 1.4), HOLO_H, 1);
+    holo.stack.scale.set(HOLO_H * Math.min(tex.userData.aspect, 1.4), HOLO_H, 1);
     holo.group.visible = true;
   }
   function setAlien(url){
@@ -410,7 +437,11 @@ export function createViewer(container, { reducedMotion = false, preload = [] } 
   // Master Control: the page tells us when its scramble starts and ends.
   let surge = 0;
   let scrambling = false, scrambleMix = 0;
-  const onAlien = e => setAlien(e.detail && e.detail.img);
+  // Era tint: eased toward the era of the alien the page names, so switching series fades the colour.
+  const eraColor = new THREE.Color(ERA_TINT['alien-force']), eraGoal = eraColor.clone();
+  const setEra = era => { if(era && ERA_TINT[era]) eraGoal.set(ERA_TINT[era]); };
+  if(window.__omniCurrent) setEra(window.__omniCurrent.era);
+  const onAlien = e => { setAlien(e.detail && e.detail.img); setEra(e.detail && e.detail.era); };
   const onScramble = e => {
     const st = e.detail && e.detail.state;
     if(st === 'start') scrambling = true;
@@ -592,13 +623,17 @@ export function createViewer(container, { reducedMotion = false, preload = [] } 
       holoShown = Math.min(1, holoShown + dt * 2.5);
       holoPulse = Math.max(0, holoPulse - dt * 5);
       holo.group.position.y = tip.y + 0.3 + model.position.y;
-      holo.plane.lookAt(camera.position.x, holo.group.position.y + HOLO_H / 2, camera.position.z);
+      // Mostly faces the camera, but swings up to about 30° off as the view orbits, so the depth layers
+      // part and the hologram reads as solid. It never turns edge-on.
+      const az = Math.atan2(camera.position.x - holo.group.position.x, camera.position.z - holo.group.position.z);
+      holo.pivot.rotation.y = az + 0.52 * Math.sin(az);
+      eraColor.lerp(eraGoal, reducedMotion ? 1 : Math.min(1, dt * 4));
       const u = holo.uniforms;
       const on = clamp01((pt - 1.0) / 0.45);
       u.uTime.value = reducedMotion ? 0 : t;
       u.uGlitch.value = reducedMotion ? 0 : Math.max(holoPulse, m, 1 - on);
       u.uOpacity.value = holoShown * on * holoFade * (reducedMotion ? 1 : 0.9 + Math.sin(t * 3.1) * 0.1);
-      u.uColor.value.copy(C_GREEN).lerp(C_RED, m);
+      u.uColor.value.copy(eraColor).lerp(C_RED, m);
       holo.beamMat.color.copy(u.uColor.value);
       holo.beamMat.opacity = 0.05 * u.uOpacity.value;
     }
