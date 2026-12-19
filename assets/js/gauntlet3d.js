@@ -28,14 +28,17 @@ const holoReady = new Map();
 // One key per image, whether the page passed a relative path or the browser's absolute src.
 const holoKey = url => { try{ return new URL(url, location.href).href; }catch(e){ return url; } };
 
-function silhouetteTexture(url){
+// H is the texture height: 256 for the hologram over the core, larger for the full-screen projection.
+const texKey = (url, H) => H === 256 ? url : url + '#h' + H;
+function silhouetteTexture(url, H = 256){
   url = holoKey(url);
-  if(holoCache.has(url)) return holoCache.get(url);
+  const ck = texKey(url, H);
+  if(holoCache.has(ck)) return holoCache.get(ck);
   const p = new Promise((resolve, reject) => {
     const img = new Image();
     img.decoding = 'async';
     img.onload = () => {
-      const H = 256, W = Math.max(1, Math.round(img.naturalWidth / img.naturalHeight * H));
+      const W = Math.max(1, Math.round(img.naturalWidth / img.naturalHeight * H));
       const c = document.createElement('canvas'); c.width = W; c.height = H;
       const ctx = c.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(img, 0, 0, W, H);
@@ -54,14 +57,14 @@ function silhouetteTexture(url){
       ctx.putImageData(d, 0, 0);
       const tex = new THREE.CanvasTexture(c);
       tex.userData.aspect = W / H;
-      holoReady.set(url, tex);
+      holoReady.set(ck, tex);
       resolve(tex);
     };
     img.onerror = reject;
     img.src = url;
   });
-  holoCache.set(url, p);
-  p.catch(() => holoCache.delete(url));
+  holoCache.set(ck, p);
+  p.catch(() => holoCache.delete(ck));
   return p;
 }
 
@@ -405,7 +408,13 @@ export function createViewer(container, { reducedMotion = false, preload = [], h
   // The hologram always shows the latest alien the page named. A texture that is already built is
   // applied in the same frame; one that is still loading is applied when it lands, but only if it is
   // still the latest, so a slow image can never overwrite a newer pick.
-  let holoTarget = null, holoPulse = 0, holoShown = 0;
+  let holoTarget = null, holoPulse = 0, holoShown = 0, hiShown = false;
+  // Projection: while the page shows a transform, the hologram rises off the core and grows to fill
+  // most of the screen in front of the camera; on revert or timeout it collapses back onto the core.
+  const PROJ_TEX_H = lowEnd ? 448 : 640;
+  holo.pivot.rotation.order = 'YXZ';       // yaw, then tilt back toward the camera when projected
+  let proj = 0, projGoal = 0;
+  const restPos = new THREE.Vector3(), projPos = new THREE.Vector3(), camFwd = new THREE.Vector3();
   function applyHolo(tex){
     holo.uniforms.map.value = tex;
     holo.stack.scale.set(HOLO_H * Math.min(tex.userData.aspect, 1.4), HOLO_H, 1);
@@ -417,10 +426,20 @@ export function createViewer(container, { reducedMotion = false, preload = [], h
     if(key === holoTarget) return;
     holoTarget = key;
     holoPulse = 1;
-    const ready = holoReady.get(key);
-    if(ready){ applyHolo(ready); return; }
-    silhouetteTexture(key).then(tex => { if(key === holoTarget) applyHolo(tex); })
+    const ready = holoReady.get(texKey(key, PROJ_TEX_H)) || holoReady.get(key);
+    if(ready) applyHolo(ready);
+    else silhouetteTexture(key).then(tex => { if(key === holoTarget && !hiShown) applyHolo(tex); })
       .catch(err => console.warn('[gauntlet3d] hologram image failed', err));
+    hiShown = !!(ready && ready === holoReady.get(texKey(key, PROJ_TEX_H)));
+    if(projGoal > 0) wantHi();
+  }
+  // A sharper copy for the projection, so the silhouette holds up at screen size.
+  function wantHi(){
+    const key = holoTarget;
+    if(!key || hiShown) return;
+    silhouetteTexture(key, PROJ_TEX_H).then(tex => {
+      if(key === holoTarget){ applyHolo(tex); hiShown = true; }
+    }).catch(() => {});
   }
   if(window.__omniCurrent) setAlien(window.__omniCurrent.img);
 
@@ -622,17 +641,47 @@ export function createViewer(container, { reducedMotion = false, preload = [], h
     if(holo.group.visible){
       holoShown = Math.min(1, holoShown + dt * 2.5);
       holoPulse = Math.max(0, holoPulse - dt * 5);
-      holo.group.position.y = tip.y + 0.3 + model.position.y;
+      // Projection target: on during a transform, shrinking with the drain if it times out.
+      const transforming = document.body.classList.contains('transforming');
+      projGoal = !transforming ? 0 : toPhase === 'blink' ? Math.max(0, 1 - toT / toMs) : toPhase === 'blast' ? 0 : 1;
+      if(projGoal > 0 && !hiShown) wantHi();
+      const rate = projGoal > proj ? 1.6 : (toPhase ? 3 : 2.2);
+      proj = reducedMotion ? projGoal : proj + Math.sign(projGoal - proj) * Math.min(Math.abs(projGoal - proj), dt * rate);
+      const pe = proj * proj * (3 - 2 * proj);                      // smoothstep
+
+      restPos.set(tip.x, tip.y + 0.3 + model.position.y, tip.z);
+      let s = 1;
+      if(pe > 0.001){
+        // Size it to fill most of the frame, by height or width, whichever runs out first.
+        const D = 3.2;
+        const visH = 2 * D * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+        const portrait = camera.aspect < 1;
+        const aspect = holo.stack.scale.x / HOLO_H;
+        const sFull = Math.min((portrait ? 0.6 : 0.74) * visH / HOLO_H, 0.86 * visH * camera.aspect / (HOLO_H * Math.max(aspect, 0.5)));
+        camera.getWorldDirection(camFwd);
+        projPos.copy(camera.position).addScaledVector(camFwd, D);
+        projPos.y -= sFull * HOLO_H * 0.5;                           // the image's origin is its base
+        stage.worldToLocal(projPos);
+        s = 1 + (sFull / stage.scale.x - 1) * pe;
+        holo.group.position.lerpVectors(restPos, projPos, pe);
+        holo.group.position.y += Math.sin(Math.PI * pe) * 0.7;       // rises off the watch on the way out
+      }else{
+        holo.group.position.copy(restPos);
+      }
+      holo.group.scale.setScalar(s);
+      holo.beam.visible = pe < 0.05;
       // Mostly faces the camera, but swings up to about 30° off as the view orbits, so the depth layers
-      // part and the hologram reads as solid. It never turns edge-on.
+      // part and the hologram reads as solid. It never turns edge-on. Projected, it sways gently instead.
       const az = Math.atan2(camera.position.x - holo.group.position.x, camera.position.z - holo.group.position.z);
-      holo.pivot.rotation.y = az + 0.52 * Math.sin(az);
+      const sway = reducedMotion ? 0.25 : 0.32 * Math.sin(t * 0.6);
+      holo.pivot.rotation.y = az + (1 - pe) * 0.52 * Math.sin(az) + pe * sway;
+      holo.pivot.rotation.x = pe > 0.001 ? -Math.asin(Math.max(-1, Math.min(1, -camFwd.y))) * pe : 0;
       eraColor.lerp(eraGoal, reducedMotion ? 1 : Math.min(1, dt * 4));
       const u = holo.uniforms;
       const on = clamp01((pt - 1.0) / 0.45);
       u.uTime.value = reducedMotion ? 0 : t;
       u.uGlitch.value = reducedMotion ? 0 : Math.max(holoPulse, m, 1 - on);
-      u.uOpacity.value = holoShown * on * holoFade * (reducedMotion ? 1 : 0.9 + Math.sin(t * 3.1) * 0.1);
+      u.uOpacity.value = holoShown * on * holoFade * (1 - 0.4 * pe) * (reducedMotion ? 1 : 0.9 + Math.sin(t * 3.1) * 0.1);
       u.uColor.value.copy(eraColor).lerp(C_RED, m);
       holo.beamMat.color.copy(u.uColor.value);
       holo.beamMat.opacity = 0.05 * u.uOpacity.value;
