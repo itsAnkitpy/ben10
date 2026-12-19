@@ -1892,11 +1892,8 @@ body.viewing-g3d .g3d-viewer{opacity:1;pointer-events:auto}
 .g3d-linked{display:block;margin-top:10px;color:var(--green)}
 body.viewing-g3d .master-callout{z-index:58;bottom:calc(118px + var(--sab))}
 .g3d-linked.scrambled{color:#ff5a3c}
-/* In the 3D viewer the hologram projection plays the transform, so the 2D cinematic steps aside. */
-body.viewing-g3d .transform-stage{opacity:0 !important;pointer-events:none}
-.g3d-close .rv{display:none}
-body.viewing-g3d.transforming .g3d-close .cl{display:none}
-body.viewing-g3d.transforming .g3d-close .rv{display:inline}
+body.viewing-g3d.timing-out .transform-stage,
+body.viewing-g3d.timing-out-blast .transform-stage{opacity:0 !important;pointer-events:none}
 body.viewing-g3d.transforming .g3d-controls{opacity:.35;pointer-events:none}
 /* HUD readout: beside the gauntlet on wide screens, stacked below it on portrait screens */
 .g3d-dex{
@@ -1962,7 +1959,6 @@ body.viewing-g3d.transforming .g3d-controls{opacity:.35;pointer-events:none}
 }
 .g3d-controls button:hover{border-color:var(--green);color:var(--green)}
 .g3d-controls .g3d-master{border-color:var(--amber);color:var(--amber)}
-.g3d-controls .g3d-engage{border-color:var(--green);color:var(--green-hot)}
 .g3d-controls button:focus-visible{outline:2px solid var(--green-hot);outline-offset:4px}
 @media (max-width:520px){
   .g3d-controls{gap:6px;bottom:calc(44px + var(--sab))}
@@ -2221,11 +2217,10 @@ body.viewing-g3d.transforming .g3d-controls{opacity:.35;pointer-events:none}
   <div class="g3d-controls">
     <button type="button" data-g3d-click="omniPrev" aria-label="Previous alien">◀ TWIST</button>
     <button type="button" data-g3d-click="omniNext" aria-label="Next alien">TWIST ▶</button>
-    <button type="button" data-g3d-click="omniEngage" class="g3d-engage">ENGAGE</button>
     <button type="button" data-g3d-click="masterControl" class="g3d-master">MASTER CONTROL</button>
   </div>
   <div class="g3d-hint" aria-hidden="true">DRAG TO ROTATE · ← → TO TWIST · ESC TO CLOSE</div>
-  <button class="g3d-close" id="g3dClose" type="button"><span class="cl">CLOSE ✕</span><span class="rv">REVERT ✕</span></button>
+  <button class="g3d-close" id="g3dClose" type="button">CLOSE ✕</button>
 </section>
 
 <div class="scanlines"></div>
@@ -3291,7 +3286,7 @@ function engageTransform(alien){
   requestAnimationFrame(() => {
     document.body.classList.add('transforming');
     syncA11yState();
-    focusVisibleElement(document.body.classList.contains('viewing-g3d') ? document.getElementById('g3dClose') : transformDismiss);
+    focusVisibleElement(transformDismiss);
   });
 
   if(audioEnabled){
@@ -3676,7 +3671,7 @@ if(window.location.hash === '#aliens'){
     if(view){ view.replayIntro(); view.start(); return; }
     showStatus('POWERING UP…');
     try{
-      loading = loading || import('./assets/js/gauntlet3d.js?v=8');
+      loading = loading || import('./assets/js/gauntlet3d.js?v=7');
       const mod = await loading;
       if(!document.body.classList.contains('viewing-g3d')) return;
       const firstImgs = (typeof currentRoster !== 'undefined' ? currentRoster : []).map(a => a.img);
@@ -3702,11 +3697,7 @@ if(window.location.hash === '#aliens'){
   }
 
   launch.addEventListener('click', openViewer);
-  closeBtn.addEventListener('click', () => {
-    // During a transform the button reverts, collapsing the projection back onto the core.
-    if(document.body.classList.contains('transforming')) dismissTransform();
-    else closeViewer();
-  });
+  closeBtn.addEventListener('click', closeViewer);
   // Viewer buttons drive the real Omnitrix controls underneath, so the dial logic stays in one place.
   viewer.querySelectorAll('[data-g3d-click]').forEach(btn => btn.addEventListener('click', () => {
     const target = document.getElementById(btn.dataset.g3dClick);
