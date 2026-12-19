@@ -1897,15 +1897,15 @@ body.viewing-g3d.timing-out-blast .transform-stage{opacity:0 !important;pointer-
 body.viewing-g3d.transforming .g3d-controls{opacity:.35;pointer-events:none}
 /* HUD readout: beside the gauntlet on wide screens, stacked below it on portrait screens */
 .g3d-dex{
-  position:absolute;right:calc(28px + var(--sar));top:50%;transform:translateY(-50%);
-  width:clamp(220px,22vw,280px);pointer-events:none;
+  position:absolute;right:calc(56px + var(--sar));top:50%;transform:translateY(-50%);
+  width:clamp(230px,23vw,300px);pointer-events:none;
   background:rgba(8,11,8,.72);border:1px solid rgba(79,219,31,.35);border-left:3px solid var(--green);
   backdrop-filter:blur(8px);padding:16px 18px 14px;
   clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,14px 100%,0 calc(100% - 14px));
   font-family:var(--hud);color:var(--bone);transition:opacity .25s,border-color .25s;
 }
 .g3d-dex-tag{font-size:9px;letter-spacing:.32em;color:rgba(232,255,216,.55)}
-.g3d-dex-name{font-family:var(--display);font-size:clamp(20px,2.4vw,28px);letter-spacing:.06em;color:var(--green);margin:6px 0 10px;line-height:1.05}
+.g3d-dex-name{font-family:var(--display);font-size:clamp(20px,2.4vw,28px);letter-spacing:.06em;color:var(--green);margin:6px 0 10px;line-height:1.05;white-space:nowrap;overflow:hidden;max-width:100%}
 .g3d-dex-rows{margin:0;display:grid;gap:6px}
 .g3d-dex-rows div{display:flex;justify-content:space-between;gap:12px;font-size:10px;letter-spacing:.18em}
 .g3d-dex-rows dt{color:rgba(232,255,216,.5)}
@@ -3494,8 +3494,9 @@ function runMasterScramble(requested, deployed, lucky, pool){
   // Flicker the silhouette through random aliens during the spin.
   let flicks = 0;
   const flick = setInterval(() => {
-    sil.src = pool[Math.floor(Math.random() * pool.length)].alien.img;
-    broadcastOmni('alien', { img: sil.src, flicker: true });
+    const flickImg = pool[Math.floor(Math.random() * pool.length)].alien.img;
+    sil.src = flickImg;
+    broadcastOmni('alien', { img: flickImg, flicker: true });
     if(++flicks >= 6) clearInterval(flick);
   }, 200);
 
@@ -3535,6 +3536,9 @@ function turnDial(dir){
   const w = document.getElementById('omnitrixWatch');
   w.setAttribute('data-rotating', dir > 0 ? 'forward' : 'back');
   if(audioEnabled){ try{ sndDial.currentTime = 0; sndDial.play().catch(()=>{}); }catch(e){} }
+  // The 3D viewer and its readout switch right away; the 2D watch swaps mid-animation below.
+  const nextAlien = currentRoster[(currentOmniIndex + dir + len) % len];
+  if(nextAlien) broadcastOmni('alien', { name: nextAlien.name, img: nextAlien.img, species: nextAlien.species, planet: nextAlien.planet, powers: nextAlien.powers });
   setTimeout(() => {                       // swap silhouette mid-twist (~300ms)
     currentOmniIndex = (currentOmniIndex + dir + len) % len;
     renderOmnitrixAlien();
@@ -3659,10 +3663,12 @@ if(window.location.hash === '#aliens'){
     if(view){ view.replayIntro(); view.start(); return; }
     showStatus('POWERING UP…');
     try{
-      loading = loading || import('./assets/js/gauntlet3d.js?v=5');
+      loading = loading || import('./assets/js/gauntlet3d.js?v=6');
       const mod = await loading;
       if(!document.body.classList.contains('viewing-g3d')) return;
-      view = mod.createViewer(canvasHost, { reducedMotion: reduced });
+      const firstImgs = (typeof currentRoster !== 'undefined' ? currentRoster : []).map(a => a.img);
+      const allImgs = typeof ERA_ROSTERS !== 'undefined' ? Object.values(ERA_ROSTERS).flat().map(a => a.img) : [];
+      view = mod.createViewer(canvasHost, { reducedMotion: reduced, preload: [...new Set([...firstImgs, ...allImgs])] });
       showStatus('');
       view.start();
     }catch(err){
@@ -3707,11 +3713,22 @@ if(window.location.hash === '#aliens'){
   const dexEl = id => document.getElementById(id);
   const dexTag = dexEl('g3dDexTag'), dexName = dexEl('g3dDexName'), dexSpecies = dexEl('g3dDexSpecies'),
         dexPlanet = dexEl('g3dDexPlanet'), dexPowers = dexEl('g3dDexPowers');
+  // Long names (HUMUNGOUSAUR, FRANKENSTRIKE) shrink to fit the panel instead of being cut off.
+  function fitDexName(){
+    dexName.style.fontSize = '';
+    let size = parseFloat(getComputedStyle(dexName).fontSize) || 24;
+    while(dexName.scrollWidth > dexName.clientWidth + 1 && size > 12){
+      size -= 1;
+      dexName.style.fontSize = size + 'px';
+    }
+  }
+  if(window.ResizeObserver) new ResizeObserver(fitDexName).observe(dex);
   function showDex(a){
     if(!a || !a.name) return;
     dex.classList.remove('scan', 'drain');
     dexTag.textContent = 'DNA LOCKED';
     dexName.textContent = a.name;
+    fitDexName();
     dexSpecies.textContent = a.species || 'UNKNOWN';
     dexPlanet.textContent = a.planet || 'UNKNOWN';
     dexPowers.replaceChildren(...String(a.powers || '').split('/').map(p => p.trim()).filter(Boolean).map(p => {

@@ -21,7 +21,13 @@ const RED = 0xff2a1a;
 // The site's alien cards are a green diamond with a black silhouette on black. We turn each
 // one into an alpha mask once: the silhouette becomes solid, the diamond panel a faint glass.
 const holoCache = new Map();
+// Finished textures by URL, so a twist to an alien we've already processed swaps instantly.
+const holoReady = new Map();
+// One key per image, whether the page passed a relative path or the browser's absolute src.
+const holoKey = url => { try{ return new URL(url, location.href).href; }catch(e){ return url; } };
+
 function silhouetteTexture(url){
+  url = holoKey(url);
   if(holoCache.has(url)) return holoCache.get(url);
   const p = new Promise((resolve, reject) => {
     const img = new Image();
@@ -46,6 +52,7 @@ function silhouetteTexture(url){
       ctx.putImageData(d, 0, 0);
       const tex = new THREE.CanvasTexture(c);
       tex.userData.aspect = W / H;
+      holoReady.set(url, tex);
       resolve(tex);
     };
     img.onerror = reject;
@@ -314,7 +321,7 @@ function webglAvailable(){
   }catch{ return false; }
 }
 
-export function createViewer(container, { reducedMotion = false } = {}){
+export function createViewer(container, { reducedMotion = false, preload = [] } = {}){
   if(!webglAvailable()) throw new Error('webgl-unavailable');
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -368,20 +375,37 @@ export function createViewer(container, { reducedMotion = false } = {}){
   const HOLO_H = 1.15;
   holo.group.position.set(tip.x, tip.y + 0.3, tip.z);
 
-  let holoTarget = null, holoPulse = 0, holoShown = 0, holoToken = 0;
+  // The hologram always shows the latest alien the page named. A texture that is already built is
+  // applied in the same frame; one that is still loading is applied when it lands, but only if it is
+  // still the latest, so a slow image can never overwrite a newer pick.
+  let holoTarget = null, holoPulse = 0, holoShown = 0;
+  function applyHolo(tex){
+    holo.uniforms.map.value = tex;
+    holo.plane.scale.set(HOLO_H * Math.min(tex.userData.aspect, 1.4), HOLO_H, 1);
+    holo.group.visible = true;
+  }
   function setAlien(url){
-    if(!url || url === holoTarget) return;
-    holoTarget = url;
+    if(!url) return;
+    const key = holoKey(url);
+    if(key === holoTarget) return;
+    holoTarget = key;
     holoPulse = 1;
-    const token = ++holoToken;
-    silhouetteTexture(url).then(tex => {
-      if(token !== holoToken) return;
-      holo.uniforms.map.value = tex;
-      holo.plane.scale.set(HOLO_H * Math.min(tex.userData.aspect, 1.4), HOLO_H, 1);
-      holo.group.visible = true;
-    }).catch(err => console.warn('[gauntlet3d] hologram image failed', err));
+    const ready = holoReady.get(key);
+    if(ready){ applyHolo(ready); return; }
+    silhouetteTexture(key).then(tex => { if(key === holoTarget) applyHolo(tex); })
+      .catch(err => console.warn('[gauntlet3d] hologram image failed', err));
   }
   if(window.__omniCurrent) setAlien(window.__omniCurrent.img);
+
+  // Build every roster silhouette in the background, one at a time, so twists never wait on a load.
+  let preloadAlive = true;
+  (async () => {
+    for(const url of preload){
+      if(!preloadAlive) return;
+      try{ await silhouetteTexture(url); }catch(e){}
+      await new Promise(r => setTimeout(r, 16));
+    }
+  })();
 
   // Master Control: the page tells us when its scramble starts and ends.
   let surge = 0;
@@ -566,7 +590,7 @@ export function createViewer(container, { reducedMotion = false } = {}){
     // It switches on once the crystal is up, and fades out as the watch times out.
     if(holo.group.visible){
       holoShown = Math.min(1, holoShown + dt * 2.5);
-      holoPulse = Math.max(0, holoPulse - dt * 3);
+      holoPulse = Math.max(0, holoPulse - dt * 5);
       holo.group.position.y = tip.y + 0.3 + model.position.y;
       holo.plane.lookAt(camera.position.x, holo.group.position.y + HOLO_H / 2, camera.position.z);
       const u = holo.uniforms;
@@ -606,6 +630,7 @@ export function createViewer(container, { reducedMotion = false } = {}){
     dispose(){
       wantRunning = false; stop(); ro.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
+      preloadAlive = false;
       window.removeEventListener('omni:alien', onAlien);
       window.removeEventListener('omni:scramble', onScramble);
       window.removeEventListener('omni:timeout', onTimeout);
