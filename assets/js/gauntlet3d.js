@@ -499,7 +499,11 @@ export function createViewer(container, { reducedMotion = false, preload = [], h
     const r = renderer.domElement.getBoundingClientRect();
     ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    if(ray.intersectObject(model, true).some(h => h.object.name === 'crystal')) surge = 1;
+    const onCore = ray.intersectObject(model, true).some(h => h.object.name === 'crystal');
+    const onHolo = holo.group.visible && ray.intersectObject(holo.stack, true).length > 0;
+    if(onCore) surge = 1;
+    // The page uses this to lock in a pick during mission mode.
+    if(onCore || onHolo) window.dispatchEvent(new CustomEvent('omni:coretap'));
   });
 
   function resize(){
@@ -512,10 +516,19 @@ export function createViewer(container, { reducedMotion = false, preload = [], h
     camera.fov = w / h < 0.8 ? 48 : 35;
     // make room for the HUD readout: on wide screens it sits on the right, so the gauntlet moves left;
     // on portrait screens it sits below, so the gauntlet moves up. Matches the CSS breakpoints.
-    if(w >= 640 && w >= h) camera.setViewOffset(w, h, Math.round(Math.min(170, w * 0.12)), 0, w, h);
-    else camera.setViewOffset(w, h, 0, Math.round(h * 0.08), w, h);
+    if(w >= 640 && w >= h){
+      camera.setViewOffset(w, h, Math.round(Math.min(170, w * 0.12)), 0, w, h);
+      camera.zoom = 1;
+    }else{
+      // Portrait: the HUD readout sits below. With a top inset (the mission card), centre the device in
+      // the band left between them and zoom out a little so the hologram stays clear of the card.
+      const bottom = h * 0.16, top = insetTop;
+      camera.setViewOffset(w, h, 0, Math.round((bottom - top) / 2), w, h);
+      camera.zoom = top ? Math.max(0.68, Math.min(1, (h - top - bottom) / (h * 0.78))) : 1;
+    }
     camera.updateProjectionMatrix();
   }
+  let insetTop = 0;
   const ro = new ResizeObserver(resize);
   ro.observe(container);
   resize();
@@ -682,6 +695,7 @@ export function createViewer(container, { reducedMotion = false, preload = [], h
     start,
     pause(){ wantRunning = false; stop(); },
     replayIntro(){ powerUp(true); },
+    setTopInset(px){ insetTop = Math.max(0, px | 0); resize(); },
     dispose(){
       wantRunning = false; stop(); ro.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);

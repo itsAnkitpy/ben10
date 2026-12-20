@@ -1897,15 +1897,21 @@ body.viewing-g3d.timing-out-blast .transform-stage{opacity:0 !important;pointer-
 body.viewing-g3d.transforming .g3d-controls{opacity:.35;pointer-events:none}
 /* Mission mode: threat card at the top centre, mission button in the controls */
 .g3d-mission{
-  position:absolute;left:50%;top:calc(22px + var(--sat));transform:translateX(-50%);
-  width:min(440px,calc(100vw - 32px));pointer-events:none;
+  position:absolute;left:calc(24px + var(--sal));top:calc(206px + var(--sat));
+  width:clamp(240px,26vw,340px);pointer-events:none;
   background:rgba(8,11,8,.8);border:1px solid rgba(255,191,58,.45);border-top:3px solid var(--amber);
   backdrop-filter:blur(8px);padding:12px 16px 12px;font-family:var(--hud);color:var(--bone);
   clip-path:polygon(12px 0,calc(100% - 12px) 0,100% 12px,100% 100%,0 100%,0 12px);
 }
 .g3d-mission[hidden]{display:none}
 .g3d-mission-tag{display:flex;justify-content:space-between;font-size:9px;letter-spacing:.3em;color:var(--amber)}
-.g3d-mission-title{font-family:var(--display);font-size:clamp(17px,2vw,22px);letter-spacing:.04em;color:var(--bone);margin:6px 0 4px;line-height:1.1}
+.g3d-mission-title{font-family:var(--display);font-size:clamp(16px,1.6vw,20px);letter-spacing:.04em;color:var(--bone);margin:6px 0 4px;line-height:1.1}
+.g3d-mission-pick{margin-top:10px;font-size:10px;letter-spacing:.14em;color:rgba(232,255,216,.7);line-height:1.5}
+.g3d-mission-pick b{color:var(--green-hot);font-weight:600}
+.g3d-mission-pick.fit b{color:var(--amber)}
+.g3d-mission-hint{margin-top:6px;font-size:9px;letter-spacing:.18em;color:var(--amber)}
+.g3d-mission.win .g3d-mission-pick,.g3d-mission.fail .g3d-mission-pick,
+.g3d-mission.win .g3d-mission-hint,.g3d-mission.fail .g3d-mission-hint{display:none}
 .g3d-mission-need{font-size:10px;letter-spacing:.16em;color:rgba(232,255,216,.7)}
 .g3d-mission-need b{color:var(--amber);font-weight:600}
 .g3d-mission-bar{height:4px;margin-top:10px;background:rgba(255,255,255,.08);overflow:hidden}
@@ -1917,12 +1923,22 @@ body.viewing-g3d.transforming .g3d-controls{opacity:.35;pointer-events:none}
 .g3d-mission.win .g3d-mission-result{color:var(--green-hot)}
 .g3d-mission.fail{border-top-color:#ff5a3c;border-color:rgba(255,90,60,.5)}
 .g3d-mission.fail .g3d-mission-result{color:#ff8a6c}
-body.g3d-mission-on .g3d-hud{opacity:0}
 body.g3d-mission-on .g3d-controls [data-g3d-click="masterControl"]{opacity:.35;pointer-events:none}
 .g3d-controls .g3d-mission-btn{border-color:var(--amber);color:var(--amber)}
-.g3d-controls .g3d-mission-btn.lock{background:rgba(255,191,58,.14);color:var(--bone)}
+.g3d-controls .g3d-mission-btn.lock{background:var(--amber);border-color:var(--amber);color:#0a0c0a;box-shadow:0 0 16px rgba(255,191,58,.35)}
 @media (orientation:portrait), (max-width:639px){
-  .g3d-mission{top:calc(78px + var(--sat))}
+  .g3d-mission{left:50%;transform:translateX(-50%);top:calc(76px + var(--sat));width:min(420px,calc(100vw - 24px));padding:8px 12px}
+  .g3d-mission-title{font-size:15px;margin:3px 0 2px}
+  .g3d-mission-need{font-size:9px}
+  .g3d-mission-bar{margin-top:6px}
+  .g3d-mission-pick{margin-top:6px;font-size:9px}
+  .g3d-mission-hint{display:none}
+  .g3d-mission-result{margin-top:6px;font-size:9px}
+  body.g3d-mission-card .g3d-hud{opacity:0}
+}
+@media (orientation:landscape) and (max-height:500px){
+  .g3d-mission{top:calc(150px + var(--sat));padding:8px 12px}
+  .g3d-mission-hint{display:none}
 }
 /* HUD readout: beside the gauntlet on wide screens, stacked below it on portrait screens */
 .g3d-dex{
@@ -2247,6 +2263,8 @@ body.g3d-mission-on .g3d-controls [data-g3d-click="masterControl"]{opacity:.35;p
     <div class="g3d-mission-title" id="g3dMissionTitle"></div>
     <div class="g3d-mission-need">NEEDS <b id="g3dMissionNeed"></b></div>
     <div class="g3d-mission-bar"><i id="g3dMissionBar"></i></div>
+    <div class="g3d-mission-pick" id="g3dMissionPick"></div>
+    <div class="g3d-mission-hint">TWIST ◀ ▶ TO CHOOSE · LOCK IN OR TAP THE CORE</div>
     <div class="g3d-mission-result" id="g3dMissionResult"></div>
   </div>
   <div class="g3d-status" id="g3dStatus" role="status" hidden></div>
@@ -3708,7 +3726,7 @@ if(window.location.hash === '#aliens'){
     if(view){ view.replayIntro(); view.start(); return; }
     showStatus('POWERING UP…');
     try{
-      loading = loading || import('./assets/js/gauntlet3d.js?v=9');
+      loading = loading || import('./assets/js/gauntlet3d.js?v=10');
       const mod = await loading;
       if(!document.body.classList.contains('viewing-g3d')) return;
       const firstImgs = (typeof currentRoster !== 'undefined' ? currentRoster : []).map(a => a.img);
@@ -3818,7 +3836,23 @@ if(window.location.hash === '#aliens'){
   const mEl = id => document.getElementById(id);
   const mCard = mEl('g3dMission'), mNo = mEl('g3dMissionNo'), mClock = mEl('g3dMissionClock'),
         mTitle = mEl('g3dMissionTitle'), mNeed = mEl('g3dMissionNeed'), mBar = mEl('g3dMissionBar'),
-        mResult = mEl('g3dMissionResult'), mBtn = mEl('g3dMissionBtn');
+        mResult = mEl('g3dMissionResult'), mBtn = mEl('g3dMissionBtn'), mPick = mEl('g3dMissionPick');
+  // Shows what LOCK IN would pick right now.
+  function showPick(){
+    const a = window.__omniCurrent;
+    if(!a || !a.name){ mPick.textContent = ''; return; }
+    mPick.innerHTML = '';
+    mPick.append('SELECTED ', Object.assign(document.createElement('b'), { textContent: a.name }), ' · ' + String(a.powers || '').toUpperCase());
+  }
+  window.addEventListener('omni:alien', e => { if(mission && e.detail && !e.detail.flicker) showPick(); });
+  // On portrait screens the card sits above the device, so the 3D view makes room for it.
+  function syncInset(){
+    const portrait = innerHeight > innerWidth || innerWidth < 640;
+    const on = !mCard.hidden && portrait;
+    document.body.classList.toggle('g3d-mission-card', on);
+    if(view && view.setTopInset) view.setTopInset(on ? mCard.getBoundingClientRect().bottom + 8 : 0);
+  }
+  addEventListener('resize', () => { if(!mCard.hidden) syncInset(); });
   let mission = null, missionNo = 0, streak = 0, missionRaf = 0, lastThreat = null;
   const fits = (a, threat) => !!(a && threat.re.test(String(a.powers || '').toLowerCase()));
   const roster = () => (typeof currentRoster !== 'undefined' ? currentRoster : []);
@@ -3842,11 +3876,13 @@ if(window.location.hash === '#aliens'){
     mTitle.textContent = threat.title;
     mNeed.textContent = threat.need;
     mResult.textContent = '';
+    showPick();
     mBar.style.transform = 'scaleX(1)';
-    mBtn.textContent = 'LOCK IN';
+    mBtn.textContent = 'LOCK IN ✓';
     mBtn.setAttribute('aria-label', 'Lock in this alien');
     mBtn.classList.add('lock');
     document.body.classList.add('g3d-mission-on');
+    syncInset();
     sendMission({ state: 'run', ms: MISSION_MS });
     cancelAnimationFrame(missionRaf);
     const tick = () => {
@@ -3876,13 +3912,13 @@ if(window.location.hash === '#aliens'){
     if(alien && fits(alien, threat)){
       streak++;
       mCard.classList.add('win');
-      mResult.textContent = 'MISSION COMPLETE. ' + alien.name + ' HANDLED IT WITH ' + String(alien.powers).toUpperCase() + '. STREAK ' + streak + '.';
+      mResult.textContent = 'MISSION COMPLETE. ' + alien.name + ' HANDLED IT WITH ' + String(alien.powers).toUpperCase() + '. STREAK ' + streak + '. PRESS NEXT FOR ANOTHER.';
       sendMission({ state: 'win' });
       if(audioEnabled){ try{ sndFlash.currentTime = 0; sndFlash.play().catch(()=>{}); setTimeout(() => fadeOut(sndFlash, 400), 1200); }catch(e){} }
     }else{
       streak = 0;
       mCard.classList.add('fail');
-      mResult.textContent = (alien ? 'WRONG ALIEN. ' + alien.name + ' CAN\u2019T HANDLE THIS.' : 'TIME\u2019S UP. THE CORE RAN DRY.') + tip;
+      mResult.textContent = (alien ? 'WRONG ALIEN. ' + alien.name + ' CAN\u2019T HANDLE THIS.' : 'TIME\u2019S UP. THE CORE RAN DRY.') + tip + ' PRESS NEXT TO TRY ANOTHER.';
       sendMission({ state: 'off' });
       // The same red blast and recharge as a timeout, on the gauntlet only.
       window.dispatchEvent(new CustomEvent('omni:timeout', { detail: { state: 'blast', ms: 800 } }));
@@ -3901,9 +3937,11 @@ if(window.location.hash === '#aliens'){
     mBtn.textContent = 'MISSION';
     mBtn.removeAttribute('aria-label');
     mBtn.classList.remove('lock');
-    if(hideCard){ mCard.hidden = true; missionNo = 0; streak = 0; }
+    if(hideCard){ mCard.hidden = true; missionNo = 0; streak = 0; syncInset(); }
   }
 
+  // Tapping the core (or the hologram) locks in during a mission.
+  window.addEventListener('omni:coretap', () => { if(mission) finishMission(window.__omniCurrent); });
   mBtn.addEventListener('click', () => {
     if(mission) finishMission(window.__omniCurrent);
     else startMission();
