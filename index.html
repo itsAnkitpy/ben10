@@ -1895,6 +1895,35 @@ body.viewing-g3d .master-callout{z-index:58;bottom:calc(118px + var(--sab))}
 body.viewing-g3d.timing-out .transform-stage,
 body.viewing-g3d.timing-out-blast .transform-stage{opacity:0 !important;pointer-events:none}
 body.viewing-g3d.transforming .g3d-controls{opacity:.35;pointer-events:none}
+/* Mission mode: threat card at the top centre, mission button in the controls */
+.g3d-mission{
+  position:absolute;left:50%;top:calc(22px + var(--sat));transform:translateX(-50%);
+  width:min(440px,calc(100vw - 32px));pointer-events:none;
+  background:rgba(8,11,8,.8);border:1px solid rgba(255,191,58,.45);border-top:3px solid var(--amber);
+  backdrop-filter:blur(8px);padding:12px 16px 12px;font-family:var(--hud);color:var(--bone);
+  clip-path:polygon(12px 0,calc(100% - 12px) 0,100% 12px,100% 100%,0 100%,0 12px);
+}
+.g3d-mission[hidden]{display:none}
+.g3d-mission-tag{display:flex;justify-content:space-between;font-size:9px;letter-spacing:.3em;color:var(--amber)}
+.g3d-mission-title{font-family:var(--display);font-size:clamp(17px,2vw,22px);letter-spacing:.04em;color:var(--bone);margin:6px 0 4px;line-height:1.1}
+.g3d-mission-need{font-size:10px;letter-spacing:.16em;color:rgba(232,255,216,.7)}
+.g3d-mission-need b{color:var(--amber);font-weight:600}
+.g3d-mission-bar{height:4px;margin-top:10px;background:rgba(255,255,255,.08);overflow:hidden}
+.g3d-mission-bar i{display:block;height:100%;width:100%;background:var(--amber);transform-origin:left center}
+.g3d-mission.late .g3d-mission-bar i{background:#ff5a3c}
+.g3d-mission-result{margin-top:10px;font-size:10px;letter-spacing:.16em;line-height:1.6}
+.g3d-mission-result:empty{display:none}
+.g3d-mission.win{border-top-color:var(--green-hot);border-color:rgba(79,219,31,.5)}
+.g3d-mission.win .g3d-mission-result{color:var(--green-hot)}
+.g3d-mission.fail{border-top-color:#ff5a3c;border-color:rgba(255,90,60,.5)}
+.g3d-mission.fail .g3d-mission-result{color:#ff8a6c}
+body.g3d-mission-on .g3d-hud{opacity:0}
+body.g3d-mission-on .g3d-controls [data-g3d-click="masterControl"]{opacity:.35;pointer-events:none}
+.g3d-controls .g3d-mission-btn{border-color:var(--amber);color:var(--amber)}
+.g3d-controls .g3d-mission-btn.lock{background:rgba(255,191,58,.14);color:var(--bone)}
+@media (orientation:portrait), (max-width:639px){
+  .g3d-mission{top:calc(78px + var(--sat))}
+}
 /* HUD readout: beside the gauntlet on wide screens, stacked below it on portrait screens */
 .g3d-dex{
   position:absolute;right:calc(56px + var(--sar));top:50%;transform:translateY(-50%);
@@ -2213,10 +2242,18 @@ body.viewing-g3d.transforming .g3d-controls{opacity:.35;pointer-events:none}
     </dl>
     <div class="g3d-dex-powers" id="g3dDexPowers"></div>
   </div>
+  <div class="g3d-mission" id="g3dMission" aria-live="polite" hidden>
+    <div class="g3d-mission-tag"><span id="g3dMissionNo">MISSION 1</span><span id="g3dMissionClock">15.0</span></div>
+    <div class="g3d-mission-title" id="g3dMissionTitle"></div>
+    <div class="g3d-mission-need">NEEDS <b id="g3dMissionNeed"></b></div>
+    <div class="g3d-mission-bar"><i id="g3dMissionBar"></i></div>
+    <div class="g3d-mission-result" id="g3dMissionResult"></div>
+  </div>
   <div class="g3d-status" id="g3dStatus" role="status" hidden></div>
   <div class="g3d-controls">
     <button type="button" data-g3d-click="omniPrev" aria-label="Previous alien">◀ TWIST</button>
     <button type="button" data-g3d-click="omniNext" aria-label="Next alien">TWIST ▶</button>
+    <button type="button" id="g3dMissionBtn" class="g3d-mission-btn">MISSION</button>
     <button type="button" data-g3d-click="masterControl" class="g3d-master">MASTER CONTROL</button>
   </div>
   <div class="g3d-hint" aria-hidden="true">DRAG TO ROTATE · ← → TO TWIST · ESC TO CLOSE</div>
@@ -3671,7 +3708,7 @@ if(window.location.hash === '#aliens'){
     if(view){ view.replayIntro(); view.start(); return; }
     showStatus('POWERING UP…');
     try{
-      loading = loading || import('./assets/js/gauntlet3d.js?v=7');
+      loading = loading || import('./assets/js/gauntlet3d.js?v=9');
       const mod = await loading;
       if(!document.body.classList.contains('viewing-g3d')) return;
       const firstImgs = (typeof currentRoster !== 'undefined' ? currentRoster : []).map(a => a.img);
@@ -3689,6 +3726,7 @@ if(window.location.hash === '#aliens'){
   }
   function closeViewer(){
     if(!document.body.classList.contains('viewing-g3d')) return;
+    endMission(true);
     setOpen(false);
     clearTimeout(powerSndTimer);
     try{ fadeOut(sndActivation, 250); }catch(e){}
@@ -3759,6 +3797,122 @@ if(window.location.hash === '#aliens'){
     if(st === 'blink' || st === 'blast'){ dex.classList.add('drain'); dexTag.textContent = 'DNA LOCK FADING'; }
     else if(st === 'end'){ showDex(window.__omniCurrent); }
   });
+
+  // ───────── Mission mode ─────────
+  // A threat appears; twist to an alien whose powers fit and press LOCK IN before the core drains.
+  // The alien's powers on the HUD decide right or wrong.
+  const MISSION_MS = 15000;
+  const THREATS = [
+    { title: 'WILDFIRE RACING DOWN THE RIDGE',       need: 'ICE OR WATER POWER',          re: /\b(ice|freeze|water|aquatic)\b/ },
+    { title: 'RUNAWAY TRAIN, BRAKES GONE',           need: 'STRENGTH OR SPEED',           re: /strength|super speed|gravity|magnetism/ },
+    { title: 'DRONE SWARM JAMMING THE CITY',         need: 'TECH OR ELECTRIC POWER',      re: /tech|electr|magnetism|genius|sabotage/ },
+    { title: 'SUBMARINE SINKING AT 400 METRES',      need: 'AN AQUATIC ALIEN',            re: /aquatic|water/ },
+    { title: 'MINE COLLAPSE, WORKERS TRAPPED',       need: 'STRENGTH OR TOUGHNESS',       re: /strength|jackhammer|durability|armor|indestructible|crystal|shrinking/ },
+    { title: 'THIEF ESCAPING ACROSS THE ROOFTOPS',   need: 'SPEED, FLIGHT OR AGILITY',    re: /speed|flight|agility|leaping|jump|climbing|webbing|stretch/ },
+    { title: 'INTRUDER INSIDE A SEALED VAULT',       need: 'A WAY THROUGH WALLS',         re: /intangib|shrinking|shapeshift|tech merging|reality|camouflage/ },
+    { title: 'METEOR FRAGMENT FALLING ON THE CITY',  need: 'HUGE STRENGTH OR A BLAST',    re: /strength|gravity|beam|blast|bomb/ },
+    { title: 'POWER PLANT ABOUT TO OVERLOAD',        need: 'ENERGY OR ELECTRIC CONTROL',  re: /energy|electr|radiation|genius/ },
+    { title: 'KIDNAPPER LOST IN THE CROWD',          need: 'SENSES OR SMARTS',            re: /senses|vision|hypnosis|genius|recall|time control/ },
+    { title: 'TOXIC CLOUD OVER THE STADIUM',         need: 'WIND OR ABSORPTION',          re: /wind|absorb|swallow|drain/ },
+  ];
+  const mEl = id => document.getElementById(id);
+  const mCard = mEl('g3dMission'), mNo = mEl('g3dMissionNo'), mClock = mEl('g3dMissionClock'),
+        mTitle = mEl('g3dMissionTitle'), mNeed = mEl('g3dMissionNeed'), mBar = mEl('g3dMissionBar'),
+        mResult = mEl('g3dMissionResult'), mBtn = mEl('g3dMissionBtn');
+  let mission = null, missionNo = 0, streak = 0, missionRaf = 0, lastThreat = null;
+  const fits = (a, threat) => !!(a && threat.re.test(String(a.powers || '').toLowerCase()));
+  const roster = () => (typeof currentRoster !== 'undefined' ? currentRoster : []);
+  const sendMission = detail => window.dispatchEvent(new CustomEvent('omni:mission', { detail }));
+
+  function startMission(){
+    if(document.body.classList.contains('transforming')) return;
+    // Only threats this era's roster can answer, and not one the current alien already solves.
+    const cur = window.__omniCurrent;
+    let pool = THREATS.filter(t => t !== lastThreat && roster().some(a => fits(a, t)));
+    const harder = pool.filter(t => !fits(cur, t));
+    if(harder.length) pool = harder;
+    if(!pool.length) return;
+    const threat = pool[Math.floor(Math.random() * pool.length)];
+    lastThreat = threat;
+    mission = { threat, start: performance.now() };
+    missionNo++;
+    mCard.hidden = false;
+    mCard.classList.remove('win', 'fail', 'late');
+    mNo.textContent = 'MISSION ' + missionNo + (streak ? ' · STREAK ' + streak : '');
+    mTitle.textContent = threat.title;
+    mNeed.textContent = threat.need;
+    mResult.textContent = '';
+    mBar.style.transform = 'scaleX(1)';
+    mBtn.textContent = 'LOCK IN';
+    mBtn.setAttribute('aria-label', 'Lock in this alien');
+    mBtn.classList.add('lock');
+    document.body.classList.add('g3d-mission-on');
+    sendMission({ state: 'run', ms: MISSION_MS });
+    cancelAnimationFrame(missionRaf);
+    const tick = () => {
+      if(!mission) return;
+      const left = Math.max(0, MISSION_MS - (performance.now() - mission.start));
+      mBar.style.transform = 'scaleX(' + (left / MISSION_MS) + ')';
+      mClock.textContent = (left / 1000).toFixed(1);
+      mCard.classList.toggle('late', left < MISSION_MS * 0.3);
+      if(left <= 0) return finishMission(null);
+      missionRaf = requestAnimationFrame(tick);
+    };
+    missionRaf = requestAnimationFrame(tick);
+  }
+
+  function finishMission(alien){
+    if(!mission) return;
+    const threat = mission.threat;
+    cancelAnimationFrame(missionRaf);
+    mission = null;
+    mBtn.textContent = 'NEXT ▶';
+    mBtn.setAttribute('aria-label', 'Next mission');
+    mBtn.classList.remove('lock');
+    document.body.classList.remove('g3d-mission-on');
+    mCard.classList.remove('late');
+    const suggest = roster().find(a => fits(a, threat));
+    const tip = suggest ? ' ' + suggest.name + ' (' + suggest.powers.toUpperCase() + ') WOULD HAVE WORKED.' : '';
+    if(alien && fits(alien, threat)){
+      streak++;
+      mCard.classList.add('win');
+      mResult.textContent = 'MISSION COMPLETE. ' + alien.name + ' HANDLED IT WITH ' + String(alien.powers).toUpperCase() + '. STREAK ' + streak + '.';
+      sendMission({ state: 'win' });
+      if(audioEnabled){ try{ sndFlash.currentTime = 0; sndFlash.play().catch(()=>{}); setTimeout(() => fadeOut(sndFlash, 400), 1200); }catch(e){} }
+    }else{
+      streak = 0;
+      mCard.classList.add('fail');
+      mResult.textContent = (alien ? 'WRONG ALIEN. ' + alien.name + ' CAN\u2019T HANDLE THIS.' : 'TIME\u2019S UP. THE CORE RAN DRY.') + tip;
+      sendMission({ state: 'off' });
+      // The same red blast and recharge as a timeout, on the gauntlet only.
+      window.dispatchEvent(new CustomEvent('omni:timeout', { detail: { state: 'blast', ms: 800 } }));
+      setTimeout(() => {
+        if(!document.body.classList.contains('transforming')) window.dispatchEvent(new CustomEvent('omni:timeout', { detail: { state: 'end' } }));
+      }, 800);
+      if(audioEnabled){ try{ sndTimeout.currentTime = 0; sndTimeout.play().catch(()=>{}); setTimeout(() => fadeOut(sndTimeout, 300), 900); }catch(e){} }
+    }
+  }
+
+  function endMission(hideCard){
+    cancelAnimationFrame(missionRaf);
+    if(mission) sendMission({ state: 'off' });
+    mission = null;
+    document.body.classList.remove('g3d-mission-on');
+    mBtn.textContent = 'MISSION';
+    mBtn.removeAttribute('aria-label');
+    mBtn.classList.remove('lock');
+    if(hideCard){ mCard.hidden = true; missionNo = 0; streak = 0; }
+  }
+
+  mBtn.addEventListener('click', () => {
+    if(mission) finishMission(window.__omniCurrent);
+    else startMission();
+  });
+  // A transform (Master Control from the page, or ESC flows) ends a mission without judging it.
+  new MutationObserver(() => {
+    if(mission && document.body.classList.contains('transforming')) endMission(false);
+  }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+
   // Capture phase so ESC / arrows don't also reach the Omnitrix page handlers underneath.
   // Arrows fall through to the Omnitrix page's own handler, which twists the dial.
   // During the transform cinematic everything falls through, so ESC reverts it as usual.

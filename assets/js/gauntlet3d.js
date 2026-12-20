@@ -537,6 +537,16 @@ export function createViewer(container, { reducedMotion = false, preload = [], h
     else if(st === 'end' && toPhase){ toPhase = null; powerUp(false); }
   };
   window.addEventListener('omni:timeout', onTimeout);
+
+  // Mission mode: the core drains over the mission clock and pulses red near the end; a win surges.
+  let missionOn = false, missionT = 0, missionMs = 1;
+  const onMission = e => {
+    const st = e.detail && e.detail.state;
+    if(st === 'run'){ missionOn = true; missionT = 0; missionMs = (e.detail.ms || 15000) / 1000; }
+    else if(st === 'win'){ missionOn = false; surge = 1; }
+    else{ missionOn = false; }
+  };
+  window.addEventListener('omni:mission', onMission);
   const glowMat = model.userData.glowParts?.[0]?.material;
   const coreMat = model.userData.crystalParts?.[0]?.material;
   const C_GREEN = new THREE.Color(GREEN), C_HOT = new THREE.Color(GREEN_HOT), C_RED = new THREE.Color(RED);
@@ -599,10 +609,20 @@ export function createViewer(container, { reducedMotion = false, preload = [], h
       }
     }
 
+    let missionRed = 0;
+    if(missionOn && !toPhase){
+      missionT += dt;
+      const u = clamp01(missionT / missionMs);
+      const level = 1 - 0.65 * u;
+      coreI *= level; glowI *= level; lightI *= level;
+      const late = clamp01((u - 0.7) / 0.3);                       // last 30%: warning pulse
+      if(late > 0) missionRed = late * (reducedMotion ? 0.5 : 0.5 - 0.5 * Math.cos(2 * Math.PI * missionT / 0.5));
+    }
+
     // Master Control glitch: core and light go red, the device shakes and the strips stutter.
     const goal = scrambling ? 1 : 0;
     scrambleMix = reducedMotion ? goal : scrambleMix + (goal - scrambleMix) * Math.min(1, dt * (scrambling ? 10 : 3));
-    const m = Math.max(scrambleMix, red);
+    const m = Math.max(scrambleMix, red, missionRed);
     shake = Math.max(shake, reducedMotion ? 0 : scrambleMix);
     if(scrambleMix > 0.05 && !reducedMotion && Math.random() < 0.3) glowI *= 0.15;
     if(glowMat){ glowMat.emissiveIntensity = glowI; glowMat.emissive.copy(C_GREEN).lerp(C_RED, red ? 0.9 : m * 0.45); }
@@ -669,6 +689,7 @@ export function createViewer(container, { reducedMotion = false, preload = [], h
       window.removeEventListener('omni:alien', onAlien);
       window.removeEventListener('omni:scramble', onScramble);
       window.removeEventListener('omni:timeout', onTimeout);
+      window.removeEventListener('omni:mission', onMission);
       controls.dispose(); composer.dispose(); pmrem.dispose(); renderer.dispose();
       renderer.domElement.remove();
     },
